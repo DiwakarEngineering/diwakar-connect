@@ -7,6 +7,7 @@ import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession, useSessionState } from "@/providers/session";
 import { Avatar, Button } from "@/components/ui";
 import { colors } from "@/theme";
+import { useKeyboardInset } from "@/lib/keyboard";
 
 type Person = RpcRow<"search_directory">;
 
@@ -38,6 +39,7 @@ export default function ScheduleMeeting() {
   const [picked, setPicked] = useState<Person[]>([]);
   const [busy, setBusy] = useState(false);
   const [nowMs] = useState(() => Date.now());
+  const keyboard = useKeyboardInset();
 
   // Start times every 15 minutes; today only from the next quarter hour.
   const times = useMemo(() => {
@@ -85,7 +87,12 @@ export default function ScheduleMeeting() {
   }
 
   return (
-    <ScrollView style={{ backgroundColor: colors.white }} contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      style={{ backgroundColor: colors.white }}
+      contentContainerStyle={[st.page, { paddingBottom: 48 + keyboard.padding }]}
+      keyboardShouldPersistTaps="handled"
+      onLayout={keyboard.onLayout}
+    >
       <Text style={st.label}>Title</Text>
       <TextInput value={title} onChangeText={setTitle} maxLength={120} placeholder="e.g. Weekly site review" placeholderTextColor={colors.ink400} style={st.input} accessibilityLabel="Title" />
 

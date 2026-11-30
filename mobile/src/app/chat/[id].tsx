@@ -7,6 +7,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { AlertCircle, Camera, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
 import { dayLabel, messageTime } from "@/lib/format";
+import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
 import { usePeopleById, type Person } from "@/providers/people";
@@ -36,6 +37,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const { userId, isAdmin, settings } = useSession();
   const { refresh: refreshBadges } = useActivity();
   const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardInset();
   const api = useMessages(meta.id, userId, meta.clearedAt);
   const { typingIds, notifyTyping, notifyStopped } = useTyping(meta.id, userId);
   const [text, setText] = useState("");
@@ -225,7 +227,14 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const canSend = (text.trim().length > 0 || files.length > 0) && !recording;
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.white }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 44 : 0}>
+    // iOS: KeyboardAvoidingView. Android (edge to edge): pad by the keyboard's height ourselves.
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: colors.white, paddingBottom: keyboard.padding }}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      enabled={Platform.OS === "ios"}
+      keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 44 : 0}
+      onLayout={keyboard.onLayout}
+    >
       <Stack.Screen
         options={{
           headerTitle: () => (
@@ -315,7 +324,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
       {typingLabel ? <Text style={st.typing} accessibilityLiveRegion="polite">{typingLabel}</Text> : null}
 
       {meta.canPost ? (
-        <View style={[st.composer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+        <View style={[st.composer, { paddingBottom: keyboard.keyboardOpen ? 8 : Math.max(insets.bottom, 8) }]}>
           {replyTo || editing ? (
             <View style={st.replyBar}>
               <View style={{ flex: 1 }}>
