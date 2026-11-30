@@ -12,6 +12,7 @@ import { useSession } from "@/providers/session";
 import { useActivity } from "@/providers/activity";
 import { Avatar, Button } from "@/components/ui";
 import { AVAILABILITY, colors } from "@/theme";
+import { PRESENCE_KIND, PresenceIcon } from "@/components/presence-icon";
 
 const ICONS = { mention: AtSign, reply: CornerUpLeft, team_invite: Users, call: Phone, system: Bell } as const;
 
@@ -86,7 +87,7 @@ export default function Me() {
             disabled={saving}
             style={st.option}
           >
-            <View style={[st.dot, { backgroundColor: AVAILABILITY[a].color }]} />
+            <PresenceIcon kind={PRESENCE_KIND[a]} size={16} />
             <Text style={st.optionText}>{AVAILABILITY[a].label}</Text>
             {profile.availability === a ? <Check size={18} color={colors.brand600} /> : null}
           </Pressable>
@@ -166,7 +167,6 @@ const st = StyleSheet.create({
   heading: { fontSize: 15, fontWeight: "700", color: colors.ink900 },
   option: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
   optionText: { flex: 1, fontSize: 15, color: colors.ink800 },
-  dot: { width: 12, height: 12, borderRadius: 6 },
   input: { height: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, fontSize: 15, color: colors.ink900 },
   link: { color: colors.brand700, fontWeight: "600", fontSize: 13 },
   note: { flexDirection: "row", gap: 12, paddingVertical: 8 },

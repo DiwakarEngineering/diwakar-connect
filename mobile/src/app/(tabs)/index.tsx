@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { router, Stack, useFocusEffect } from "expo-router";
-import { BellOff, CheckCheck, Hash, MessageSquarePlus, Pin, PinOff, Search, Star, StarOff, Users, Bell } from "lucide-react-native";
+import { BellOff, CheckCheck, EyeOff, Hash, Link2, MailWarning, MessageSquarePlus, Pin, PinOff, Search, Star, StarOff, Trash2, Users, Bell } from "lucide-react-native";
+import { config } from "@/lib/config";
 import type { RpcRow } from "@/lib/database.types";
 import { listTime } from "@/lib/format";
 import { friendlyError, supabase } from "@/lib/supabase";
@@ -71,6 +73,60 @@ export default function ChatList() {
     if (e) setError(friendlyError(e));
     void load();
     refreshBadges();
+  }
+
+  // The newer options need the chat-options database update; say so plainly if it's missing.
+  const optionError = (title: string, e: { message?: string; code?: string } | null) =>
+    Alert.alert(
+      title,
+      /function .* does not exist|could not find the function|PGRST202/i.test(`${e?.message ?? ""} ${e?.code ?? ""}`)
+        ? "This option needs the latest database update. Ask your administrator to apply it."
+        : friendlyError(e),
+    );
+  const done = () => {
+    void load();
+    refreshBadges();
+  };
+
+  async function markUnread(row: Row) {
+    const { error: e } = await supabase.rpc("mark_conversation_unread", { p_conversation_id: row.conversation_id });
+    if (e) return optionError("Couldn't mark as unread", e);
+    done();
+  }
+
+  async function hide(row: Row, hidden = true) {
+    const { error: e } = await supabase.rpc("hide_conversation", { p_conversation_id: row.conversation_id, p_hidden: hidden });
+    if (e) return optionError(hidden ? "Couldn't hide the chat" : "Couldn't show the chat", e);
+    done();
+    if (hidden)
+      Alert.alert("Chat hidden", "It comes back when there's a new message. Search finds it any time.", [
+        { text: "Undo", onPress: () => void hide(row, false) },
+        { text: "OK", style: "cancel" },
+      ]);
+  }
+
+  function confirmDelete(row: Row) {
+    Alert.alert(
+      "Delete this chat?",
+      "The chat and its history are removed for you only; everyone else keeps their copy. If someone sends a new message, the chat comes back starting from that message.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            const { error: e } = await supabase.rpc("delete_conversation_for_me", { p_conversation_id: row.conversation_id });
+            if (e) return optionError("Couldn't delete the chat", e);
+            done();
+          },
+        },
+      ],
+    );
+  }
+
+  function copyLink(row: Row) {
+    const path = row.kind === "channel" && row.team_id && row.channel_id ? `/teams/${row.team_id}/${row.channel_id}` : `/chat/${row.conversation_id}`;
+    void Clipboard.setStringAsync(`${config.siteUrl}${path}`).then(() => Alert.alert("Link copied", "Only members of this chat can open it."));
   }
 
   return (
@@ -169,15 +225,24 @@ export default function ChatList() {
                   icon: menuFor.is_muted ? <Bell size={20} color={colors.ink600} /> : <BellOff size={20} color={colors.ink600} />,
                   onPress: () => void setPref(menuFor, { p_is_muted: !menuFor.is_muted }),
                 },
-                {
-                  label: "Mark as read",
-                  icon: <CheckCheck size={20} color={colors.ink600} />,
-                  onPress: () =>
-                    void supabase.rpc("mark_conversation_read", { p_conversation_id: menuFor.conversation_id }).then(() => {
-                      void load();
-                      refreshBadges();
-                    }),
-                },
+                menuFor.unread_count > 0
+                  ? {
+                      label: "Mark as read",
+                      icon: <CheckCheck size={20} color={colors.ink600} />,
+                      onPress: () =>
+                        void supabase.rpc("mark_conversation_read", { p_conversation_id: menuFor.conversation_id }).then(() => {
+                          void load();
+                          refreshBadges();
+                        }),
+                    }
+                  : { label: "Mark as unread", icon: <MailWarning size={20} color={colors.ink600} />, onPress: () => void markUnread(menuFor) },
+                { label: "Copy link to chat", icon: <Link2 size={20} color={colors.ink600} />, onPress: () => copyLink(menuFor) },
+                ...(menuFor.kind !== "channel"
+                  ? [
+                      { label: "Hide", icon: <EyeOff size={20} color={colors.ink600} />, onPress: () => void hide(menuFor) },
+                      { label: "Delete chat", icon: <Trash2 size={20} color={colors.danger600} />, danger: true, onPress: () => confirmDelete(menuFor) },
+                    ]
+                  : []),
               ]
             : []
         }
@@ -209,7 +274,7 @@ function ChatRow({ row, me, people, onLongPress }: { row: Row; me: string; peopl
       style={({ pressed }) => [st.row, pressed && { backgroundColor: colors.canvas }]}
     >
       {row.kind === "direct" ? (
-        <Avatar name={row.title} path={other?.avatar_path} userId={row.other_user_id ?? undefined} availability={other?.availability} showPresence />
+        <Avatar name={row.title} path={other?.avatar_path} userId={row.other_user_id ?? undefined} availability={other?.availability} showPresence profileCard />
       ) : (
         <View style={[st.groupIcon, row.kind === "channel" ? { backgroundColor: colors.brand50, borderRadius: 14 } : null]}>
           {row.kind === "channel" ? <Hash size={20} color={colors.brand700} /> : <Users size={20} color="#2B4C9B" />}
@@ -230,7 +295,11 @@ function ChatRow({ row, me, people, onLongPress }: { row: Row; me: string; peopl
           <Text style={[st.preview, unread && { color: colors.ink800 }]} numberOfLines={1}>
             {preview}
           </Text>
-          {unread && !row.is_muted ? <CountBadge count={row.unread_count} /> : null}
+          {unread && !row.is_muted && row.is_marked_unread && row.unread_count === 1 ? (
+            <View style={st.markedDot} accessibilityLabel="Marked as unread" />
+          ) : unread && !row.is_muted ? (
+            <CountBadge count={row.unread_count} />
+          ) : null}
           {unread && row.is_muted ? <View style={st.mutedDot} /> : null}
         </View>
       </View>
@@ -239,6 +308,7 @@ function ChatRow({ row, me, people, onLongPress }: { row: Row; me: string; peopl
 }
 
 const st = StyleSheet.create({
+  markedDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.brand600 },
   top: { paddingHorizontal: 16, paddingBottom: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
   searchBox: { flexDirection: "row", alignItems: "center", gap: 8, height: 42, borderRadius: 12, backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12 },
   searchInput: { flex: 1, fontSize: 15, color: colors.ink900 },

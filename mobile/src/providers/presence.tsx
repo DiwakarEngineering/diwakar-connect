@@ -4,6 +4,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import type { Enums } from "@/lib/database.types";
 import { supabase } from "@/lib/supabase";
 import { AVAILABILITY, colors } from "@/theme";
+import { PRESENCE_KIND, type PresenceKind } from "@/components/presence-icon";
 
 export type Activity = "call" | "meeting";
 type Meta = { online_at?: string; activity?: Activity | null };
@@ -72,14 +73,17 @@ export function usePresence() {
 }
 
 /** Label and dot colour for a person, combining their chosen availability with whether they're connected. */
-export function usePresenceState(userId: string | undefined, availability: Enums<"availability"> | undefined) {
+export function usePresenceState(
+  userId: string | undefined,
+  availability: Enums<"availability"> | undefined,
+): { label: string; color: string; online: boolean; kind: PresenceKind } {
   const { online, activities } = usePresence();
   if (!userId || !availability || availability === "offline" || !online.has(userId)) {
-    return { label: "Offline", color: colors.ink300, online: false };
+    return { label: "Offline", color: colors.ink300, online: false, kind: "offline" };
   }
   const activity = activities.get(userId);
   if (activity && availability !== "do_not_disturb") {
-    return { label: activity === "meeting" ? "In a meeting" : "In a call", color: colors.danger600, online: true };
+    return { label: activity === "meeting" ? "In a meeting" : "In a call", color: colors.danger600, online: true, kind: "call" };
   }
-  return { label: AVAILABILITY[availability].label, color: AVAILABILITY[availability].color, online: true };
+  return { label: AVAILABILITY[availability].label, color: AVAILABILITY[availability].color, online: true, kind: PRESENCE_KIND[availability] };
 }

@@ -2,14 +2,14 @@
   "expo": {
     "name": "Diwakar Connect",
     "slug": "diwakar-connect",
-    "version": "1.3.5",
+    "version": "1.3.6",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "diwakarconnect",
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.diwakarsolar.connect",
-      "buildNumber": "8",
+      "buildNumber": "9",
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Diwakar Connect uses the camera for video calls and to send photos in chats.",
@@ -24,7 +24,7 @@
     },
     "android": {
       "package": "com.diwakarsolar.connect",
-      "versionCode": 9,
+      "versionCode": 10,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

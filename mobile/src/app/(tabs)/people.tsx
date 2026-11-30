@@ -72,7 +72,7 @@ function PersonRow({ p, me }: { p: Entry; me: string }) {
       onPress={() => void openDirectChat(p.id)}
       style={({ pressed }) => [st.row, pressed && { backgroundColor: colors.canvas }]}
     >
-      <Avatar name={p.display_name} path={p.avatar_path} userId={p.id} availability={p.availability} showPresence />
+      <Avatar name={p.display_name} path={p.avatar_path} userId={p.id} availability={p.availability} showPresence profileCard />
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={st.name} numberOfLines={1}>
           {p.display_name}

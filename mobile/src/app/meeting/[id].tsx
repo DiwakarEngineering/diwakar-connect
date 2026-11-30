@@ -209,7 +209,7 @@ export default function MeetingScreen() {
           const p = people.get(i.user_id);
           return (
             <View key={i.user_id} style={st.person}>
-              <Avatar name={p?.display_name ?? "?"} path={p?.avatar_path} userId={i.user_id} availability={p?.availability} showPresence size="sm" />
+              <Avatar name={p?.display_name ?? "?"} path={p?.avatar_path} userId={i.user_id} availability={p?.availability} showPresence profileCard size="sm" />
               <Text style={st.personName} numberOfLines={1}>{i.user_id === userId ? "You" : (p?.display_name ?? "Employee")}</Text>
               <Text style={[st.response, i.response === "accepted" && { color: colors.success600 }, i.response === "declined" && { color: colors.danger600 }]}>
                 {RESPONSE_LABEL[i.response]}

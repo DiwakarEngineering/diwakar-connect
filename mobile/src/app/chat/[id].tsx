@@ -240,7 +240,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           headerTitle: () => (
             <View style={st.headerTitle}>
               {meta.kind === "direct" ? (
-                <Avatar name={title} path={other?.avatar_path} userId={other?.id} availability={other?.availability} showPresence size="sm" />
+                <Avatar name={title} path={other?.avatar_path} userId={other?.id} availability={other?.availability} showPresence profileCard size="sm" />
               ) : (
                 <View style={st.headerIcon}>{meta.kind === "channel" ? <Hash size={16} color={colors.brand700} /> : <Users size={16} color={colors.brand700} />}</View>
               )}
@@ -523,7 +523,7 @@ function Bubble({
   const stickerOnly = !!m.sticker && !m.body && attachments.length === 0;
   return (
     <View style={[st.msgRow, own ? { justifyContent: "flex-end" } : null, { marginTop: grouped ? 2 : 10 }]}>
-      {!own ? <View style={{ width: 32 }}>{!grouped ? <Avatar name={name} path={sender?.avatar_path} userId={m.sender_id ?? undefined} size="sm" /> : null}</View> : null}
+      {!own ? <View style={{ width: 32 }}>{!grouped ? <Avatar name={name} path={sender?.avatar_path} userId={m.sender_id ?? undefined} profileCard size="sm" /> : null}</View> : null}
       <View style={{ maxWidth: "78%", alignItems: own ? "flex-end" : "flex-start" }}>
         {!own && showSender && !grouped ? <Text style={st.sender}>{name}</Text> : null}
         <Pressable

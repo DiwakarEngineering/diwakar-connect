@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
-import { CalendarDays, CalendarPlus, Hash, Users, Video, Zap } from "lucide-react-native";
+import { CalendarDays, CalendarPlus, ChevronDown, Hash, Plus, Users, Video, Zap } from "lucide-react-native";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
 import { usePeopleById } from "@/providers/people";
 import { EmptyState, Loading } from "@/components/ui";
+import { ActionSheet } from "@/components/action-sheet";
 import { colors } from "@/theme";
 import { RESPONSE_LABEL, joinMeetingCall, joinable, meetNow, timeText, type MeetingRow } from "./meetings";
 
@@ -28,6 +29,7 @@ export function MeetingsList() {
   const [canSchedule, setCanSchedule] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
@@ -90,34 +92,35 @@ export function MeetingsList() {
     <View style={st.actions}>
       <Pressable
         accessibilityRole="button"
-        disabled={!canSchedule || starting}
-        onPress={() => void startNow()}
-        style={({ pressed }) => [st.action, (!canSchedule || starting) && { opacity: 0.5 }, pressed && { opacity: 0.7 }]}
+        accessibilityLabel="New meeting"
+        disabled={starting}
+        onPress={() => setNewOpen(true)}
+        style={({ pressed }) => [st.newMeeting, starting && { opacity: 0.6 }, pressed && { opacity: 0.85 }]}
       >
-        <Zap size={18} color={colors.brand700} />
-        <Text style={st.actionText}>{starting ? "Starting..." : "Meet now"}</Text>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        disabled={!canSchedule}
-        onPress={() => router.push("/schedule-meeting")}
-        style={({ pressed }) => [st.action, st.primary, !canSchedule && { opacity: 0.5 }, pressed && { opacity: 0.8 }]}
-      >
-        <CalendarPlus size={18} color={colors.white} />
-        <Text style={[st.actionText, { color: colors.white }]}>Schedule</Text>
-      </Pressable>
-      <Pressable accessibilityRole="button" onPress={() => router.push("/join-meeting")} style={({ pressed }) => [st.action, pressed && { opacity: 0.7 }]}>
-        <Hash size={18} color={colors.brand700} />
-        <Text style={st.actionText}>Join with ID</Text>
+        <Plus size={18} color={colors.white} />
+        <Text style={st.newMeetingText}>{starting ? "Starting..." : "New meeting"}</Text>
+        <ChevronDown size={18} color={colors.white} style={{ opacity: 0.85 }} />
       </Pressable>
     </View>
   );
+
+  // One "New meeting" button, like the website: start now, schedule, or join with an ID.
+  const newActions = [
+    ...(canSchedule
+      ? [
+          { label: "Meet now", icon: <Zap size={20} color={colors.ink600} />, onPress: () => void startNow() },
+          { label: "Schedule a meeting", icon: <CalendarPlus size={20} color={colors.ink600} />, onPress: () => router.push("/schedule-meeting") },
+        ]
+      : []),
+    { label: "Join with a meeting ID", icon: <Hash size={20} color={colors.ink600} />, onPress: () => router.push("/join-meeting") },
+  ];
 
   if (error && !rows) return <EmptyState title="Couldn't load meetings" description={error} />;
   if (!rows) return <Loading />;
 
   return (
-    <SectionList
+    <>
+      <SectionList
       style={{ backgroundColor: colors.white }}
       sections={sections}
       keyExtractor={(m) => m.meeting_id}
@@ -181,15 +184,16 @@ export function MeetingsList() {
           </View>
         );
       }}
-    />
+      />
+      <ActionSheet visible={newOpen} title="New meeting" actions={newActions} onClose={() => setNewOpen(false)} />
+    </>
   );
 }
 
 const st = StyleSheet.create({
+  newMeeting: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 46, borderRadius: 12, backgroundColor: colors.brand600 },
+  newMeetingText: { color: colors.white, fontSize: 15, fontWeight: "700" },
   actions: { flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
-  action: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white },
-  primary: { backgroundColor: colors.brand600, borderColor: colors.brand600 },
-  actionText: { fontSize: 13, fontWeight: "700", color: colors.brand700 },
   day: { fontSize: 13, fontWeight: "700", color: colors.ink500, textTransform: "uppercase", letterSpacing: 0.4, paddingHorizontal: 16, paddingTop: 18, paddingBottom: 6 },
   card: { flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: 16, marginBottom: 8, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white },
   liveCard: { borderColor: colors.brand300, backgroundColor: colors.brand50 },

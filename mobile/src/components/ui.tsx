@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from "react-native";
 import { Image } from "expo-image";
 import type { Enums } from "@/lib/database.types";
@@ -6,6 +6,8 @@ import { initials } from "@/lib/format";
 import { useSignedUrl } from "@/lib/storage";
 import { usePresenceState } from "@/providers/presence";
 import { colors, paletteFor } from "@/theme";
+import { PresenceIcon } from "./presence-icon";
+import { ProfileSheet } from "./profile-sheet";
 
 const SIZES = { xs: 24, sm: 32, md: 44, lg: 56, xl: 88 } as const;
 
@@ -16,6 +18,7 @@ export function Avatar({
   availability,
   showPresence,
   size = "md",
+  profileCard = false,
 }: {
   name: string;
   path?: string | null;
@@ -23,13 +26,16 @@ export function Avatar({
   availability?: Enums<"availability">;
   showPresence?: boolean;
   size?: keyof typeof SIZES;
+  /** Tapping the picture opens the person's profile card. */
+  profileCard?: boolean;
 }) {
   const px = SIZES[size];
   const url = useSignedUrl("avatars", path, 3600);
   const presence = usePresenceState(userId, availability);
   const [bg, fg] = paletteFor(userId ?? name);
-  const dot = Math.max(10, Math.round(px * 0.28));
-  return (
+  const [open, setOpen] = useState(false);
+  const dot = Math.max(12, Math.round(px * 0.3));
+  const picture = (
     <View style={{ width: px, height: px }} accessible={false}>
       {url ? (
         <Image source={{ uri: url }} style={{ width: px, height: px, borderRadius: px / 2 }} contentFit="cover" />
@@ -41,21 +47,21 @@ export function Avatar({
       {showPresence ? (
         <View
           accessibilityLabel={presence.label}
-          style={{
-            position: "absolute",
-            right: -1,
-            bottom: -1,
-            width: dot,
-            height: dot,
-            borderRadius: dot / 2,
-            borderWidth: 2,
-            borderColor: colors.white,
-            backgroundColor: presence.online ? presence.color : colors.white,
-            ...(presence.online ? null : { borderColor: colors.ink300 }),
-          }}
-        />
+          style={{ position: "absolute", right: -2, bottom: -2, padding: 1.5, borderRadius: dot, backgroundColor: colors.white }}
+        >
+          <PresenceIcon kind={presence.kind} size={dot} />
+        </View>
       ) : null}
     </View>
+  );
+  if (!profileCard || !userId) return picture;
+  return (
+    <>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Show ${name}'s profile`} hitSlop={4} onPress={() => setOpen(true)}>
+        {picture}
+      </Pressable>
+      {open ? <ProfileSheet userId={userId} onClose={() => setOpen(false)} /> : null}
+    </>
   );
 }
 
