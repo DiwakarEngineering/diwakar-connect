@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useKeyboardInset } from "@/lib/keyboard";
 import { Check, X } from "lucide-react-native";
 import type { RpcRow } from "@/lib/database.types";
 import { friendlyError, supabase } from "@/lib/supabase";
@@ -22,6 +24,9 @@ export default function NewChat() {
   const [picked, setPicked] = useState<Person[]>([]);
   const [groupName, setGroupName] = useState("");
   const [busy, setBusy] = useState(false);
+  const insets = useSafeAreaInsets();
+  // Keep the "Start chat" button above the keyboard on Android (edge to edge).
+  const keyboard = useKeyboardInset(insets.bottom);
 
   useEffect(() => {
     const t = setTimeout(async () => {
@@ -61,7 +66,7 @@ export default function NewChat() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.white }}>
+    <View style={{ flex: 1, backgroundColor: colors.white, paddingBottom: keyboard.padding }} onLayout={keyboard.onLayout}>
       <View style={st.to}>
         <Text style={st.toLabel}>To:</Text>
         <View style={st.chips}>
@@ -124,7 +129,7 @@ export default function NewChat() {
           );
         }}
       />
-      <View style={st.footer}>
+      <View style={[st.footer, { paddingBottom: keyboard.keyboardOpen ? 16 : Math.max(insets.bottom, 16) }]}>
         <Button
           title={picked.length > 1 ? `Start group chat (${picked.length})` : "Start chat"}
           onPress={() => void start()}

@@ -37,7 +37,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const { userId, isAdmin, settings } = useSession();
   const { refresh: refreshBadges } = useActivity();
   const insets = useSafeAreaInsets();
-  const keyboard = useKeyboardInset();
+  const keyboard = useKeyboardInset(insets.bottom);
   const api = useMessages(meta.id, userId, meta.clearedAt);
   const { typingIds, notifyTyping, notifyStopped } = useTyping(meta.id, userId);
   const [text, setText] = useState("");

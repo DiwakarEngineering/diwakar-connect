@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, X } from "lucide-react-native";
 import type { RpcRow } from "@/lib/database.types";
 import { friendlyError, supabase } from "@/lib/supabase";
@@ -39,7 +40,8 @@ export default function ScheduleMeeting() {
   const [picked, setPicked] = useState<Person[]>([]);
   const [busy, setBusy] = useState(false);
   const [nowMs] = useState(() => Date.now());
-  const keyboard = useKeyboardInset();
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardInset(insets.bottom);
 
   // Start times every 15 minutes; today only from the next quarter hour.
   const times = useMemo(() => {
