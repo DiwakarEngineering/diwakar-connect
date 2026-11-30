@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { AlertCircle, Check, CheckCheck, Copy, CornerUpLeft, Forward, MessageSquareReply, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus, Trash2 } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
@@ -22,6 +22,8 @@ export type MessageItemProps = {
   grouped: boolean;
   reactions: Reaction[];
   attachments: Attachment[];
+  /** Shown instead of the text and files (approval requests). */
+  card?: ReactNode;
   replyCount: number;
   parent: Message | undefined;
   parentSenderName: string | undefined;
@@ -126,6 +128,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
     grouped,
     reactions,
     attachments,
+    card,
     replyCount,
     parent,
     parentSenderName,
@@ -240,13 +243,19 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
                 <Sticker id={message.sticker} />
               </div>
             ) : null}
-            {message.body ? <MessageBody body={message.body} mentionNames={mentionNames} isOwn={isOwn} /> : null}
-            {message.edited_at ? (
-              <span className="text-[11px] text-ink-400" title={`Edited ${fullDateTime(message.edited_at)}`}>
-                (edited)
-              </span>
-            ) : null}
-            <AttachmentList attachments={attachments} />
+            {card ? (
+              card
+            ) : (
+              <>
+                {message.body ? <MessageBody body={message.body} mentionNames={mentionNames} isOwn={isOwn} /> : null}
+                {message.edited_at ? (
+                  <span className="text-[11px] text-ink-400" title={`Edited ${fullDateTime(message.edited_at)}`}>
+                    (edited)
+                  </span>
+                ) : null}
+                <AttachmentList attachments={attachments} />
+              </>
+            )}
           </>
         )}
 

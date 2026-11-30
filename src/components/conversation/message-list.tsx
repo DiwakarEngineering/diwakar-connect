@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, MessageSquareDashed } from "lucide-react";
 import type { Person } from "@/components/providers/people-provider";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/states";
@@ -8,7 +8,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { dayLabel } from "@/lib/format";
 import { MessageItem } from "./message-item";
 import type { MessagesApi } from "./use-messages";
-import type { Message } from "./types";
+import type { Attachment, Message } from "./types";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 
@@ -37,6 +37,8 @@ type Props = {
   onCopy: (m: Message) => void;
   onPin?: (m: Message, pinned: boolean) => void;
   onForward?: (m: Message) => void;
+  /** A card shown instead of the message's text and files (e.g. an approval request). */
+  cardFor?: (m: Message, attachments: Attachment[]) => ReactNode;
 };
 
 export function MessageList(props: Props) {
@@ -177,6 +179,7 @@ export function MessageList(props: Props) {
                 grouped={grouped}
                 reactions={store.reactions.get(id) ?? []}
                 attachments={store.attachments.get(id) ?? []}
+                card={props.cardFor?.(m, store.attachments.get(id) ?? [])}
                 replyCount={store.replyCounts.get(id) ?? 0}
                 parent={parent}
                 parentSenderName={parent?.sender_id ? people.get(parent.sender_id)?.display_name : undefined}

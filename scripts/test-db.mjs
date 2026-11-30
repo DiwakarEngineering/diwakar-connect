@@ -908,6 +908,50 @@ async function main() {
     await expectError(as(mallory, ({ q }) => q("select public.delete_conversation_for_me($1)", [dm])), /not found/);
   });
 
+  await check("approvals: only picked chat members decide; decisions are final; outsiders see nothing", async () => {
+    const send = (body) => as(alice, ({ one }) => one("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, $3) returning id", [dm, alice, body]));
+    const m1 = (await send("Approval request: Cement purchase")).id;
+    const req = (await as(alice, ({ one }) => one(
+      "select public.create_approval_request($1, 'bill', 'Cement purchase', array[$2]::uuid[], p_amount => 48500, p_tax_amount => 8730, p_vendor => 'Shree Cement') as id",
+      [m1, bob],
+    ))).id;
+    assert(req, "request not created");
+    // Bob is notified and sees it waiting for him; Mallory (not in the chat) sees nothing.
+    const note = await as(bob, ({ q }) => q("select title from public.notifications where user_id = $1 and message_id = $2", [bob, m1]));
+    assert(note.length === 1 && /needs your approval/.test(note[0].title), "approver not notified");
+    const waiting = await as(bob, ({ q }) => q("select id from public.list_my_approvals('waiting') where id = $1", [req]));
+    assert(waiting.length === 1, "not in bob's waiting list");
+    const outsider = await as(mallory, ({ q }) => q("select id from public.approval_requests where id = $1", [req]));
+    assert(outsider.length === 0, "outsider can see the request");
+    await expectError(as(mallory, ({ q }) => q("select public.decide_approval($1, 'approved')", [req])), /not found/i);
+    // The requester can't decide their own request; nobody can write the tables directly.
+    await expectError(as(alice, ({ q }) => q("select public.decide_approval($1, 'approved')", [req])), /aren't an approver/);
+    await expectError(as(alice, ({ q }) => q("update public.approval_requests set status = 'approved' where id = $1", [req])).then((r) => {
+      if (Array.isArray(r) && r.length === 0) throw new Error("row-level security: no rows updated");
+    }), /row-level security|permission denied|no rows/);
+    // Bob approves -> approved, Alice notified, and the decision is final.
+    const status = (await as(bob, ({ one }) => one("select public.decide_approval($1, 'approved', 'OK, pay by Friday') as s", [req]))).s;
+    assert(status === "approved", "status not approved");
+    const told = await as(alice, ({ q }) => q("select title from public.notifications where user_id = $1 and message_id = $2", [alice, m1]));
+    assert(told.some((n) => /approved/.test(n.title)), "requester not told");
+    await expectError(as(bob, ({ q }) => q("select public.decide_approval($1, 'rejected')", [req])), /already been decided/);
+    // Validation: general needs an approver; no self-approval; approvers must be in the chat.
+    const m2 = (await send("Approval request: Leave")).id;
+    await expectError(as(alice, ({ q }) => q("select public.create_approval_request($1, 'general', 'Leave')", [m2])), /Choose who should approve/);
+    await expectError(as(alice, ({ q }) => q("select public.create_approval_request($1, 'general', 'Leave', array[$2]::uuid[])", [m2, alice])), /own request/);
+    await expectError(as(alice, ({ q }) => q("select public.create_approval_request($1, 'general', 'Leave', array[$2]::uuid[])", [m2, mallory])), /members of this chat/);
+    // A bill can be shared without approval; a waiting request can be withdrawn only by its requester.
+    const shared = (await as(alice, ({ one }) => one("select public.create_approval_request($1, 'bill', 'Diesel bill') as id", [m2]))).id;
+    const st = await as(bob, ({ one }) => one("select status, needs_approval from public.approval_requests where id = $1", [shared]));
+    assert(st.status === "shared" && st.needs_approval === false, "shared bill state wrong");
+    const m3 = (await send("Approval request: Travel")).id;
+    const r3 = (await as(alice, ({ one }) => one("select public.create_approval_request($1, 'general', 'Travel', array[$2]::uuid[]) as id", [m3, bob]))).id;
+    await expectError(as(bob, ({ q }) => q("select public.cancel_approval($1)", [r3])), /Only the person who asked/);
+    await as(alice, ({ q }) => q("select public.cancel_approval($1)", [r3]));
+    const c = await as(alice, ({ one }) => one("select status from public.approval_requests where id = $1", [r3]));
+    assert(c.status === "cancelled", "not cancelled");
+  });
+
   await check("delivered receipts are recorded and visible only to members", async () => {
     await as(bob, ({ q }) => q("select public.mark_conversations_delivered()"));
     const r = await as(alice, ({ q }) => q("select user_id, last_delivered_at from public.get_message_receipts($1)", [dm]));

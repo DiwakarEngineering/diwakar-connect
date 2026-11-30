@@ -27,7 +27,10 @@ import { FilesPanel } from "./files-panel";
 import { PinnedPanel } from "./pinned-panel";
 import { ForwardDialog } from "./forward-dialog";
 import { AddPeopleDialog } from "./add-people-dialog";
-import type { ConversationMeta, Message } from "./types";
+import type { Attachment, ConversationMeta, Message } from "./types";
+import { useConversationApprovals, type ApprovalKind } from "@/components/approvals/approvals";
+import { ApprovalCard } from "@/components/approvals/approval-card";
+import { ApprovalDialog } from "@/components/approvals/approval-dialog";
 
 type Panel =
   | { type: "thread"; rootId: string }
@@ -158,6 +161,18 @@ function ReadyConversation({
   // Sent / delivered / read: "read" once every other member has read it,
   // "delivered" once every other member's device has received it.
   const otherMemberIds = useMemo(() => meta.memberIds.filter((id) => id !== me), [me, meta.memberIds]);
+
+  // Approvals, bills and documents: cards in the chat, created from the composer's "+" menu.
+  const approvals = useConversationApprovals(meta.id);
+  const [creating, setCreating] = useState<ApprovalKind | null>(null);
+  const approverChoices = useMemo(() => otherMemberIds.map((id) => people.get(id)).filter((p): p is NonNullable<typeof p> => !!p && p.employment_status === "active"), [otherMemberIds, people]);
+  const cardFor = useCallback(
+    (m: Message, attachments: Attachment[]) => {
+      const a = approvals.byMessage.get(m.id);
+      return a && !m.deleted_at ? <ApprovalCard approval={a} me={me} people={people} attachments={attachments} onChanged={() => void approvals.reload()} /> : null;
+    },
+    [approvals, me, people],
+  );
   const receiptFor = useCallback(
     (m: Message): "sent" | "delivered" | "read" | null => {
       if (meta.kind === "channel" || m.sender_id !== me || m.kind !== "user" || m.pending || m.failed) return null;
@@ -404,6 +419,7 @@ function ReadyConversation({
           onCopy={onCopy}
           onPin={meta.canPost ? onPin : undefined}
           onForward={setForwarding}
+          cardFor={cardFor}
         />
         <Composer
           placeholder={isChannel ? `Post in #${meta.title}` : `Message ${meta.title}`}
@@ -415,6 +431,17 @@ function ReadyConversation({
           onSend={api.send}
           onTyping={notifyTyping}
           onStopTyping={notifyStopped}
+          onCreate={meta.canPost && approvals.available ? setCreating : undefined}
+        />
+        <ApprovalDialog
+          open={creating !== null}
+          onClose={() => setCreating(null)}
+          conversationId={meta.id}
+          me={me}
+          members={approverChoices}
+          initialKind={creating ?? "general"}
+          maxAttachmentMb={settings.max_attachment_mb}
+          onCreated={() => void approvals.reload()}
         />
       </section>
 

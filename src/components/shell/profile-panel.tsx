@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { PRESENCE_KIND, PresenceIcon } from "@/components/ui/presence-badge";
-import { Bell, Check, LogOut, MessageSquareText, Settings, ShieldCheck } from "lucide-react";
+import { Bell, Check, ClipboardCheck, LogOut, MessageSquareText, Settings, ShieldCheck } from "lucide-react";
 import type { Enums } from "@/lib/database.types";
 import { AVAILABILITY, ROLE_LABEL } from "@/lib/constants";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -102,6 +102,10 @@ export function ProfilePanel({ onNavigate }: { onNavigate: () => void }) {
         >
           <Bell className="h-4 w-4 text-ink-500" aria-hidden="true" />
           Notification settings
+        </Link>
+        <Link href="/approvals" onClick={onNavigate} className="flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm text-ink-700 hover:bg-ink-100">
+          <ClipboardCheck className="h-4 w-4 text-ink-500" aria-hidden="true" />
+          Approvals
         </Link>
         <Link href="/settings" onClick={onNavigate} className="flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm text-ink-700 hover:bg-ink-100">
           <Settings className="h-4 w-4 text-ink-500" aria-hidden="true" />

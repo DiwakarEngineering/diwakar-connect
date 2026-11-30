@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Paperclip, SendHorizontal, Smile, X, File as FileIcon } from "lucide-react";
+import { CircleCheck, FileText, IndianRupee, Paperclip, Plus, SendHorizontal, Smile, X, File as FileIcon } from "lucide-react";
+import { Menu } from "@/components/ui/menu";
 import { Avatar } from "@/components/ui/avatar";
 import { useToast } from "@/components/ui/toast";
 import type { Person } from "@/components/providers/people-provider";
@@ -25,6 +26,8 @@ type Props = {
   onStopTyping?: () => void;
   compact?: boolean;
   autoFocus?: boolean;
+  /** Approvals, bills and documents ("+" menu); omitted where they aren't available (threads). */
+  onCreate?: (kind: "general" | "bill" | "document") => void;
 };
 
 const ALLOWED = new Set<string>(ALLOWED_ATTACHMENT_TYPES);
@@ -41,6 +44,7 @@ export function Composer({
   onStopTyping,
   compact,
   autoFocus,
+  onCreate,
 }: Props) {
   const { push } = useToast();
   const [text, setText] = useState("");
@@ -337,6 +341,21 @@ export function Composer({
                   e.target.value = "";
                 }}
               />
+              {onCreate ? (
+                <Menu
+                  label="Approvals, bills and documents"
+                  side="top"
+                  align="start"
+                  triggerClassName="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100"
+                  trigger={<Plus className="h-4 w-4" aria-hidden="true" />}
+                  menuClassName="w-72"
+                  items={[
+                    { label: "Request approval", hint: "Approve / reject", icon: <CircleCheck className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("general") },
+                    { label: "Share a bill", hint: "Amount, GST, photo", icon: <IndianRupee className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("bill") },
+                    { label: "Share a document", hint: "Optional sign-off", icon: <FileText className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("document") },
+                  ]}
+                />
+              ) : null}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}

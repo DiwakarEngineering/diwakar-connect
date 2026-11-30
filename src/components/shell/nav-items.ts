@@ -1,4 +1,4 @@
-import { Bell, Home, MessageSquare, Phone, ShieldCheck, Users, Contact, type LucideIcon } from "lucide-react";
+import { Bell, ClipboardCheck, Contact, Home, MessageSquare, Phone, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 
 export type NavItem = {
   href: string;
@@ -15,6 +15,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/teams", label: "Teams", icon: Users, badge: "channels", mobile: true },
   { href: "/calls", label: "Calls", icon: Phone, mobile: true },
   { href: "/people", label: "People", icon: Contact, mobile: true },
+  { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
   { href: "/notifications", label: "Notifications", icon: Bell, badge: "notifications" },
   { href: "/admin", label: "Admin", icon: ShieldCheck, adminOnly: true },
 ];
