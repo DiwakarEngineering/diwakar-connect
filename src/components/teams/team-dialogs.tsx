@@ -71,7 +71,7 @@ export function TeamDialog({
     if (insertError) {
       return setError(insertError.code === "23505" ? "A team with that name already exists." : friendlyError(insertError));
     }
-    push({ tone: "success", title: `${values.name} created`, description: "A General channel was added automatically." });
+    push({ tone: "success", title: `${values.name} created`, description: "Its main channel was added automatically." });
     onSaved?.();
     onClose();
     router.push(`/teams/${id}`);

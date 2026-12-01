@@ -449,7 +449,7 @@ async function main() {
     ]),
   );
 
-  await check("new team gets its creator as owner and a General channel", async () => {
+  await check("new team gets its creator as owner and a main channel", async () => {
     const m = await rows("select role from public.team_members where team_id = $1 and user_id = $2", [team, manager]);
     assert(m[0]?.role === "owner", "creator is not owner");
     const ch = await rows("select name, is_general from public.channels where team_id = $1", [team]);
@@ -863,6 +863,35 @@ async function main() {
       as(alice, ({ q }) => q("insert into public.team_members (team_id, user_id) values ($1, $2)", [t.id, alice])),
       /row-level security/,
     );
+  });
+
+  await check("a team's main channel is named after the team", async () => {
+    const ch = await rows("select name from public.channels where team_id = $1 and is_general", [team]);
+    assert(ch[0]?.name === "O&M Rajasthan", `main channel is "${ch[0]?.name}"`);
+  });
+
+  await check("renaming a team renames its main channel", async () => {
+    await as(manager, ({ q }) => q("update public.teams set name = 'O&M Rajasthan West' where id = $1", [team]));
+    const ch = await rows("select name from public.channels where team_id = $1 and is_general", [team]);
+    assert(ch[0]?.name === "O&M Rajasthan West", `main channel is "${ch[0]?.name}"`);
+  });
+
+  await check("a team's owner can switch it between public and private", async () => {
+    await as(manager, ({ q }) => q("update public.teams set visibility = 'private' where id = $1", [team]));
+    await as(manager, ({ q }) => q("update public.teams set visibility = 'public' where id = $1", [team]));
+    const [t] = await rows("select visibility from public.teams where id = $1", [team]);
+    assert(t.visibility === "public", `visibility is ${t.visibility}`);
+  });
+
+  await check("a team's owner can delete it; other members cannot", async () => {
+    const t = randomUUID();
+    await as(manager, ({ q }) => q("insert into public.teams (id, name, created_by) values ($1, 'Short-lived', $2)", [t, manager]));
+    await as(alice, ({ q }) => q("insert into public.team_members (team_id, user_id) values ($1, $2)", [t, alice]));
+    await as(alice, ({ q }) => q("delete from public.teams where id = $1", [t]));
+    assert((await rows("select id from public.teams where id = $1", [t])).length === 1, "a plain member deleted the team");
+    await as(manager, ({ q }) => q("delete from public.teams where id = $1", [t]));
+    assert((await rows("select id from public.teams where id = $1", [t])).length === 0, "the owner could not delete the team");
+    assert((await rows("select id from public.channels where team_id = $1", [t])).length === 0, "channels were left behind");
   });
 
   console.log("\nChat workspace (favourites, receipts, pins, forwards, stickers)");

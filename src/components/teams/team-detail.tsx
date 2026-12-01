@@ -38,7 +38,7 @@ type Confirm =
 
 export function TeamDetail({ teamId }: { teamId: string }) {
   const router = useRouter();
-  const { session, isAdmin } = useSession();
+  const { session } = useSession();
   const { refresh: refreshActivity } = useActivity();
   const { push } = useToast();
   const supabase = getSupabaseBrowserClient();
@@ -234,7 +234,8 @@ export function TeamDetail({ teamId }: { teamId: string }) {
     });
   }
   if (me) teamMenu.push({ label: "Leave team", onSelect: () => setConfirm({ kind: "leave" }) });
-  if (isAdmin) {
+  // Team owners (the creator, unless they handed over) and company admins.
+  if (canManage) {
     teamMenu.push({ type: "separator" });
     teamMenu.push({ label: "Delete team", icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setConfirm({ kind: "delete-team" }) });
   }

@@ -18,11 +18,6 @@ import { sendMessageTo } from "@/components/conversation/send-message";
 import { CATEGORIES, summaryText, type ApprovalKind } from "./approvals";
 
 const ALLOWED = new Set<string>(ALLOWED_ATTACHMENT_TYPES);
-const KINDS: { id: ApprovalKind; label: string }[] = [
-  { id: "general", label: "General" },
-  { id: "bill", label: "Bill / expense" },
-  { id: "document", label: "Document sign-off" },
-];
 
 const num = (v: string) => {
   const t = v.replace(/[,\s₹]/g, "");
@@ -184,26 +179,24 @@ export function ApprovalDialog({
     >
       <div className="space-y-4">
         <FormError message={error} />
-        <div role="radiogroup" aria-label="Type" className="flex rounded-xl bg-ink-100 p-1">
-          {KINDS.map((k) => (
-            <button
-              key={k.id}
-              type="button"
-              role="radio"
-              aria-checked={kind === k.id}
-              onClick={() => {
-                setKind(k.id);
-                setNeedsApproval(k.id === "general" ? true : needsApproval);
-              }}
-              className={clsx("flex-1 rounded-lg px-2 py-1.5 text-sm font-semibold", kind === k.id ? "bg-white text-ink-900 shadow-card" : "text-ink-500 hover:text-ink-800")}
-            >
-              {k.label}
-            </button>
-          ))}
-        </div>
-
         <Field label="Title">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} placeholder={kind === "bill" ? "e.g. Cement purchase - Bhojusar site" : kind === "document" ? "e.g. Inverter warranty agreement" : "e.g. Leave on 4-5 December"} />
+        </Field>
+
+        <Field label="Description" optional>
+          <Textarea
+            value={details}
+            onChange={(e) => setDetails(e.target.value)}
+            rows={3}
+            maxLength={2000}
+            placeholder={
+              kind === "bill"
+                ? "What was bought, for which site, and why"
+                : kind === "document"
+                  ? "What this document is and what should be checked"
+                  : "Describe what this approval is for"
+            }
+          />
         </Field>
 
         {kind !== "document" ? (
@@ -345,9 +338,6 @@ export function ApprovalDialog({
           </>
         ) : null}
 
-        <Field label="Note" optional>
-          <Textarea value={details} onChange={(e) => setDetails(e.target.value)} rows={3} maxLength={2000} placeholder="Anything the approver should know" />
-        </Field>
       </div>
     </Dialog>
   );
