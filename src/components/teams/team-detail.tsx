@@ -30,6 +30,7 @@ type Data = {
 type Confirm =
   | { kind: "leave" }
   | { kind: "archive-team"; archive: boolean }
+  | { kind: "visibility"; to: "public" | "private" }
   | { kind: "delete-team" }
   | { kind: "remove-member"; userId: string }
   | { kind: "archive-channel"; channel: Tables<"channels">; archive: boolean }
@@ -134,6 +135,12 @@ export function TeamDetail({ teamId }: { teamId: string }) {
           confirm.archive ? "Team archived" : "Team restored",
         );
         break;
+      case "visibility":
+        await run(
+          () => supabase.from("teams").update({ visibility: confirm.to }).eq("id", team.id),
+          confirm.to === "private" ? `${team.name} is now private` : `${team.name} is now public`,
+        );
+        break;
       case "delete-team":
         if (await run(() => supabase.from("teams").delete().eq("id", team.id), "Team deleted")) router.push("/teams");
         break;
@@ -186,6 +193,18 @@ export function TeamDetail({ teamId }: { teamId: string }) {
           : "Channels become read-only and the team is hidden from browsing. You can restore it later.",
       label: confirm?.kind === "archive-team" && !confirm.archive ? "Restore" : "Archive",
     },
+    visibility:
+      confirm?.kind === "visibility" && confirm.to === "public"
+        ? {
+            title: `Make ${team.name} public?`,
+            body: "Everyone at the company can find the team in Browse and join it. Current members stay, and private channels stay private.",
+            label: "Make public",
+          }
+        : {
+            title: `Make ${team.name} private?`,
+            body: "Only current members keep access. The team disappears from Browse, and new people can join only if an owner adds them.",
+            label: "Make private",
+          },
     "delete-team": { title: `Delete ${team.name}?`, body: "All channels and their messages and files are permanently deleted. This can't be undone.", label: "Delete team" },
     "remove-member": {
       title: "Remove member?",
@@ -203,6 +222,11 @@ export function TeamDetail({ teamId }: { teamId: string }) {
   const teamMenu: MenuItem[] = [];
   if (canManage) {
     teamMenu.push({ label: "Edit team", icon: <Pencil className="h-4 w-4" />, onSelect: () => setEditTeam(true) });
+    teamMenu.push(
+      team.visibility === "public"
+        ? { label: "Make private", icon: <Lock className="h-4 w-4" />, onSelect: () => setConfirm({ kind: "visibility", to: "private" }) }
+        : { label: "Make public", icon: <Globe2 className="h-4 w-4" />, onSelect: () => setConfirm({ kind: "visibility", to: "public" }) },
+    );
     teamMenu.push({
       label: archived ? "Restore team" : "Archive team",
       icon: <Archive className="h-4 w-4" />,
@@ -232,7 +256,7 @@ export function TeamDetail({ teamId }: { teamId: string }) {
               {team.visibility === "public" ? <Globe2 className="mr-1 h-3 w-3" aria-hidden="true" /> : <Lock className="mr-1 h-3 w-3" aria-hidden="true" />}
               {team.visibility === "public" ? "Public" : "Private"}
             </Badge>
-            <Badge>{members.length} members</Badge>
+            <Badge>{members.length} {members.length === 1 ? "member" : "members"}</Badge>
             {me?.role === "owner" ? <Badge tone="brand">You own this team</Badge> : null}
             {archived ? <Badge tone="warning">Archived</Badge> : null}
           </div>
@@ -399,7 +423,7 @@ export function TeamDetail({ teamId }: { teamId: string }) {
         title={confirm ? confirmText[confirm.kind].title : ""}
         description={confirm ? confirmText[confirm.kind].body : ""}
         confirmLabel={confirm ? confirmText[confirm.kind].label : ""}
-        tone={confirm?.kind === "archive-team" || confirm?.kind === "archive-channel" ? "primary" : "danger"}
+        tone={confirm?.kind === "archive-team" || confirm?.kind === "archive-channel" || confirm?.kind === "visibility" ? "primary" : "danger"}
         onConfirm={() => void onConfirm()}
         onClose={() => setConfirm(null)}
       />
