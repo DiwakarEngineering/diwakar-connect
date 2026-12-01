@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, MessageSquareDashed } from "lucide-react";
 import type { Person } from "@/components/providers/people-provider";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/states";
@@ -146,32 +146,30 @@ export function MessageList(props: Props) {
           />
         ) : null}
 
-        {store.timeline.map((id, index) => {
-          const m = store.messages.get(id);
-          if (!m) return null;
-          const prevMsg = index > 0 ? store.messages.get(store.timeline[index - 1]!) : undefined;
-          const newDay = !prevMsg || new Date(prevMsg.created_at).toDateString() !== new Date(m.created_at).toDateString();
-          const grouped =
-            !newDay &&
-            !!prevMsg &&
-            prevMsg.kind === "user" &&
-            m.kind === "user" &&
-            prevMsg.sender_id === m.sender_id &&
-            !m.reply_to_id &&
-            new Date(m.created_at).getTime() - new Date(prevMsg.created_at).getTime() < GROUP_WINDOW_MS;
-          const parent = m.reply_to_id ? store.messages.get(m.reply_to_id) : undefined;
-          const sender = m.sender_id ? people.get(m.sender_id) : undefined;
-          const mentionNames = m.mentions.map((uid) => people.get(uid)?.display_name).filter((n): n is string => !!n);
-          return (
-            <Fragment key={id}>
-              {newDay ? (
-                <div className="sticky top-0 z-10 flex justify-center py-2" role="separator" aria-label={dayLabel(m.created_at)}>
-                  <span className="rounded-full border border-line bg-white/95 px-3 py-0.5 text-xs font-medium text-ink-600 shadow-card backdrop-blur">
-                    {dayLabel(m.created_at)}
-                  </span>
-                </div>
-              ) : null}
+        {(() => {
+          // Messages are grouped by day so each date label sticks only while its own day is on
+          // screen; the next day's label pushes it away instead of stacking on top of it.
+          const days: { key: string; label: string; items: ReactNode[] }[] = [];
+          store.timeline.forEach((id, index) => {
+            const m = store.messages.get(id);
+            if (!m) return;
+            const prevMsg = index > 0 ? store.messages.get(store.timeline[index - 1]!) : undefined;
+            const newDay = !prevMsg || new Date(prevMsg.created_at).toDateString() !== new Date(m.created_at).toDateString();
+            const grouped =
+              !newDay &&
+              !!prevMsg &&
+              prevMsg.kind === "user" &&
+              m.kind === "user" &&
+              prevMsg.sender_id === m.sender_id &&
+              !m.reply_to_id &&
+              new Date(m.created_at).getTime() - new Date(prevMsg.created_at).getTime() < GROUP_WINDOW_MS;
+            const parent = m.reply_to_id ? store.messages.get(m.reply_to_id) : undefined;
+            const sender = m.sender_id ? people.get(m.sender_id) : undefined;
+            const mentionNames = m.mentions.map((uid) => people.get(uid)?.display_name).filter((n): n is string => !!n);
+            if (newDay || days.length === 0) days.push({ key: id, label: dayLabel(m.created_at), items: [] });
+            days[days.length - 1]!.items.push(
               <MessageItem
+                key={id}
                 currentUserId={me}
                 message={m}
                 sender={sender}
@@ -202,9 +200,19 @@ export function MessageList(props: Props) {
                 onDiscard={(msg) => api.discardFailed(msg.id)}
                 onCopy={props.onCopy}
               />
-            </Fragment>
-          );
-        })}
+            );
+          });
+          return days.map((d) => (
+            <section key={d.key} aria-label={d.label}>
+              <div className="sticky top-0 z-10 flex justify-center py-2" role="separator" aria-label={d.label}>
+                <span className="rounded-full border border-line bg-white/95 px-3 py-0.5 text-xs font-medium text-ink-600 shadow-card backdrop-blur">
+                  {d.label}
+                </span>
+              </div>
+              {d.items}
+            </section>
+          ));
+        })()}
       </div>
 
       {props.typingLabel ? (
