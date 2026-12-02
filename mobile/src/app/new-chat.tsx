@@ -18,7 +18,7 @@ type Person = RpcRow<"search_directory">;
  * exactly the same members are found first) so nothing is duplicated.
  */
 export default function NewChat() {
-  const { userId } = useSession();
+  const { userId, profile } = useSession();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Person[]>([]);
   const [picked, setPicked] = useState<Person[]>([]);
@@ -38,6 +38,14 @@ export default function NewChat() {
 
   const pickedIds = useMemo(() => new Set(picked.map((p) => p.id)), [picked]);
   const toggle = (p: Person) => setPicked((list) => (list.some((x) => x.id === p.id) ? list.filter((x) => x.id !== p.id) : [...list, p].slice(0, 99)));
+
+  async function messageYourself() {
+    setBusy(true);
+    const r = await supabase.rpc("get_or_create_direct_conversation", { p_other_user: userId });
+    setBusy(false);
+    if (!r.data) return Alert.alert("Couldn't open your notes chat", friendlyError(r.error));
+    router.replace({ pathname: "/chat/[id]", params: { id: r.data } });
+  }
 
   async function start() {
     if (!picked.length) return;
@@ -105,6 +113,17 @@ export default function NewChat() {
         data={results}
         keyExtractor={(p) => p.id}
         keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          !query && !picked.length ? (
+            <Pressable accessibilityRole="button" onPress={() => void messageYourself()} disabled={busy} style={({ pressed }) => [st.row, pressed && { backgroundColor: colors.canvas }]}>
+              <Avatar name={profile.display_name} path={profile.avatar_path} userId={userId} size="sm" />
+              <View style={{ flex: 1 }}>
+                <Text style={st.name} numberOfLines={1}>{profile.display_name} (you)</Text>
+                <Text style={st.sub} numberOfLines={1}>Message yourself: notes, files and reminders</Text>
+              </View>
+            </Pressable>
+          ) : undefined
+        }
         ListEmptyComponent={<EmptyState title={query ? "No one matches" : "Searching the directory..."} />}
         contentContainerStyle={results.length === 0 ? { flexGrow: 1 } : undefined}
         renderItem={({ item }) => {

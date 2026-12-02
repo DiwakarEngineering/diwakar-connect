@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { AlertCircle, Camera, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
+import { AlertCircle, BarChart3, Camera, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
 import { dayLabel, messageTime } from "@/lib/format";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
@@ -18,6 +18,7 @@ import { Avatar, EmptyState, IconButton, Loading } from "@/components/ui";
 import { AttachmentList } from "@/chat/attachments";
 import { STICKERS } from "@/chat/stickers";
 import { VoiceButton } from "@/chat/voice-button";
+import { PollCard, PollSheet, useConversationPolls } from "@/chat/polls";
 import { useMessages, useMeta, useTyping, type LocalFile, type Message } from "@/chat/use-conversation";
 import { colors } from "@/theme";
 
@@ -49,6 +50,8 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const [attachOpen, setAttachOpen] = useState(false);
   const [stickersOpen, setStickersOpen] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const polls = useConversationPolls(meta.id);
   const [receipts, setReceipts] = useState<Map<string, { read: string | null; delivered: string | null }>>(new Map());
   const inputRef = useRef<TextInputInstance>(null);
 
@@ -306,6 +309,10 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
                   reactions={api.reactions.get(item.id) ?? []}
                   attachments={api.attachments.get(item.id) ?? []}
                   receipt={receiptFor(item)}
+                  poll={(() => {
+                    const pl = polls.byMessage.get(item.id);
+                    return pl ? <PollCard poll={pl} me={userId} isAdmin={isAdmin} people={people} onChanged={() => void polls.reload()} /> : undefined;
+                  })()}
                   onLongPress={() => {
                     if (item.deleted_at || item.pending || item.kind !== "user") return;
                     const at = Date.now();
@@ -424,6 +431,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           { label: "Photo or video", icon: <ImageIcon size={20} color={colors.ink600} />, onPress: () => void pickImages(false) },
           { label: "Take a photo", icon: <Camera size={20} color={colors.ink600} />, onPress: () => void pickImages(true) },
           { label: "Document", icon: <Paperclip size={20} color={colors.ink600} />, onPress: () => void pickDocuments() },
+          ...(polls.available ? [{ label: "Poll", icon: <BarChart3 size={20} color={colors.ink600} />, onPress: () => setPollOpen(true) }] : []),
         ]}
       />
       <ActionSheet
@@ -453,6 +461,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           </View>
         }
       />
+      <PollSheet visible={pollOpen} onClose={() => setPollOpen(false)} conversationId={meta.id} me={userId} onCreated={() => void polls.reload()} />
     </KeyboardAvoidingView>
   );
 }
@@ -481,6 +490,7 @@ function Bubble({
   reactions,
   attachments,
   receipt,
+  poll,
   onLongPress,
   onReact,
   onRetry,
@@ -496,6 +506,7 @@ function Bubble({
   reactions: { user_id: string; emoji: string }[];
   attachments: ReturnType<typeof useMessages>["attachments"] extends Map<string, infer A> ? A : never;
   receipt: "sent" | "delivered" | "read" | null;
+  poll?: ReactNode;
   onLongPress: () => void;
   onReact: (emoji: string) => void;
   onRetry: () => void;
@@ -520,7 +531,8 @@ function Bubble({
     if (r.user_id === me) mine = new Set([...mine, r.emoji]);
   }
   const deleted = !!m.deleted_at;
-  const stickerOnly = !!m.sticker && !m.body && attachments.length === 0;
+  const pollCard = !deleted && poll ? poll : null;
+  const stickerOnly = (!!m.sticker && !m.body && attachments.length === 0) || !!pollCard;
   return (
     <View style={[st.msgRow, own ? { justifyContent: "flex-end" } : null, { marginTop: grouped ? 2 : 10 }]}>
       {!own ? <View style={{ width: 32 }}>{!grouped ? <Avatar name={name} path={sender?.avatar_path} userId={m.sender_id ?? undefined} profileCard size="sm" /> : null}</View> : null}
@@ -560,6 +572,8 @@ function Bubble({
             <Text style={[st.body, { fontStyle: "italic", color: own ? colors.brand100 : colors.ink400 }]}>
               {m.deleted_by && m.deleted_by !== m.sender_id ? "Removed by an administrator" : "This message was deleted"}
             </Text>
+          ) : pollCard ? (
+            pollCard
           ) : (
             <>
               {m.sticker ? <StickerView id={m.sticker} /> : null}

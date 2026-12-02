@@ -220,6 +220,7 @@ export type Database = {
           is_favorite: boolean;
           last_delivered_at: string | null;
           cleared_at: string | null;
+          hidden_at?: string | null;
           updated_at: string;
         };
         Insert: never;
@@ -286,6 +287,37 @@ export type Database = {
           mime_type: string;
           size_bytes: number;
         };
+        Update: never;
+        Relationships: [];
+      };
+      call_history_hidden: {
+        Row: { user_id: string; call_id: string; hidden_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      polls: {
+        Row: {
+          id: string;
+          conversation_id: string;
+          message_id: string | null;
+          creator_id: string | null;
+          question: string;
+          allow_multiple: boolean;
+          anonymous: boolean;
+          closes_at: string | null;
+          closed_at: string | null;
+          vote_count: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      poll_options: {
+        Row: { id: string; poll_id: string; position: number; label: string };
+        Insert: never;
         Update: never;
         Relationships: [];
       };
@@ -438,6 +470,18 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      delete_call_history: { Args: { p_call_ids: string[] }; Returns: number };
+      clear_call_history: { Args: never; Returns: number };
+      create_poll: {
+        Args: { p_message_id: string; p_question: string; p_options: string[]; p_allow_multiple?: boolean; p_anonymous?: boolean; p_closes_at?: string | null };
+        Returns: string;
+      };
+      vote_poll: { Args: { p_poll_id: string; p_option_ids: string[] }; Returns: undefined };
+      close_poll: { Args: { p_poll_id: string }; Returns: undefined };
+      poll_results: {
+        Args: { p_poll_ids: string[] };
+        Returns: { poll_id: string; option_id: string; votes: number; mine: boolean; voter_ids: string[] | null }[];
+      };
       is_admin: { Args: never; Returns: boolean };
       is_owner: { Args: never; Returns: boolean };
       can_create_teams: { Args: never; Returns: boolean };

@@ -1,13 +1,14 @@
 import { useCallback, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
-import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from "lucide-react-native";
+import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Trash2, Video } from "lucide-react-native";
 import type { Tables } from "@/lib/database.types";
 import { duration, listTime } from "@/lib/format";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
 import { usePeopleById } from "@/providers/people";
 import { Avatar, EmptyState, Loading } from "@/components/ui";
+import { ActionSheet } from "@/components/action-sheet";
 import { colors } from "@/theme";
 
 type Row = Tables<"calls"> & { joined: boolean };
@@ -19,16 +20,27 @@ export function CallHistory() {
   const [titles, setTitles] = useState<Map<string, { title: string; other: string | null }>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [editable, setEditable] = useState(false);
+  const [menu, setMenu] = useState<Row | null>(null);
 
   const load = useCallback(async () => {
-    const [calls, mine, convs] = await Promise.all([
-      supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(100),
+    const [calls, mine, convs, hidden] = await Promise.all([
+      supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(150),
       supabase.from("call_participants").select("call_id").eq("user_id", userId).limit(500),
       supabase.rpc("list_my_conversations", { p_limit: 300 }),
+      supabase.from("call_history_hidden").select("call_id").limit(2000),
     ]);
     if (calls.error) return setError(friendlyError(calls.error, "Couldn't load call history."));
     const joined = new Set((mine.data ?? []).map((p) => p.call_id));
-    setRows((calls.data ?? []).map((c) => ({ ...c, joined: joined.has(c.id) })));
+    // Calls I deleted from my history (needs the call history database update).
+    const gone = new Set((hidden.data ?? []).map((h) => h.call_id));
+    setEditable(!hidden.error);
+    setRows(
+      (calls.data ?? [])
+        .filter((c) => !gone.has(c.id))
+        .slice(0, 100)
+        .map((c) => ({ ...c, joined: joined.has(c.id) })),
+    );
     setTitles(new Map((convs.data ?? []).map((c) => [c.conversation_id, { title: c.title, other: c.other_user_id }])));
     setError(null);
   }, [userId]);
@@ -40,10 +52,24 @@ export function CallHistory() {
   );
   const people = usePeopleById((rows ?? []).map((r) => r.started_by).concat(Array.from(titles.values()).map((t) => t.other)));
 
+  async function remove(ids: string[] | null) {
+    const { error: e } = ids ? await supabase.rpc("delete_call_history", { p_call_ids: ids }) : await supabase.rpc("clear_call_history");
+    if (e) return Alert.alert("Couldn't delete", friendlyError(e));
+    await load();
+  }
+
+  function clearAll() {
+    Alert.alert("Clear call history?", "This removes ended calls from your history only. Others keep theirs.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Clear", style: "destructive", onPress: () => void remove(null) },
+    ]);
+  }
+
   if (error && !rows) return <EmptyState title="Couldn't load calls" description={error} />;
   if (!rows) return <Loading />;
 
   return (
+    <>
     <FlatList
       style={{ backgroundColor: colors.white }}
       data={rows}
@@ -63,6 +89,17 @@ export function CallHistory() {
       ListEmptyComponent={<EmptyState icon={<Phone color={colors.brand600} size={24} />} title="No calls yet" description="Start an audio or video call from any chat." />}
       contentContainerStyle={rows.length === 0 ? { flexGrow: 1 } : undefined}
       ItemSeparatorComponent={() => <View style={st.sep} />}
+      ListHeaderComponent={
+        editable && rows.some((r) => r.status === "ended") ? (
+          <View style={st.header}>
+            <Text style={st.hint}>Long-press a call to delete it</Text>
+            <Pressable accessibilityRole="button" onPress={clearAll} hitSlop={8} style={st.clear}>
+              <Trash2 size={14} color={colors.danger600} />
+              <Text style={st.clearText}>Clear history</Text>
+            </Pressable>
+          </View>
+        ) : undefined
+      }
       renderItem={({ item }) => {
         const t = titles.get(item.conversation_id);
         const other = t?.other ? people.get(t.other) : undefined;
@@ -75,6 +112,8 @@ export function CallHistory() {
             <Pressable
               accessibilityRole="button"
               onPress={() => router.push({ pathname: "/chat/[id]", params: { id: item.conversation_id } })}
+              onLongPress={editable && item.status === "ended" ? () => setMenu(item) : undefined}
+              delayLongPress={300}
               style={({ pressed }) => [st.main, pressed && { opacity: 0.6 }]}
             >
             <Avatar name={t?.title ?? "Call"} path={other?.avatar_path} userId={t?.other ?? item.conversation_id} />
@@ -106,6 +145,24 @@ export function CallHistory() {
         );
       }}
     />
+    <ActionSheet
+      visible={!!menu}
+      title={menu ? (titles.get(menu.conversation_id)?.title ?? "Call") : undefined}
+      onClose={() => setMenu(null)}
+      actions={
+        menu
+          ? [
+              {
+                label: "Delete from call history",
+                danger: true,
+                icon: <Trash2 size={20} color={colors.danger600} />,
+                onPress: () => void remove([menu.id]),
+              },
+            ]
+          : []
+      }
+    />
+    </>
   );
 }
 
@@ -118,5 +175,9 @@ const st = StyleSheet.create({
   time: { fontSize: 12, color: colors.ink400 },
   join: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.success600, paddingHorizontal: 12, height: 34, borderRadius: 17 },
   joinText: { color: colors.white, fontWeight: "700", fontSize: 13 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 8 },
+  hint: { fontSize: 12, color: colors.ink400 },
+  clear: { flexDirection: "row", alignItems: "center", gap: 5 },
+  clearText: { fontSize: 13, fontWeight: "600", color: colors.danger600 },
   sep: { height: 1, backgroundColor: colors.line, marginLeft: 72 },
 });
