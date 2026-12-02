@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Phone, PhoneCall, Video, WifiOff } from "lucide-react";
+import { ChevronDown, Phone, PhoneCall, Trash2, Video, WifiOff } from "lucide-react";
 import type { Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
 import { duration, fullDateTime } from "@/lib/format";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Menu } from "@/components/ui/menu";
-import { Dialog } from "@/components/ui/dialog";
+import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { EmptyState, ErrorState, LoadingState, SkeletonRows } from "@/components/ui/states";
 import { useToast } from "@/components/ui/toast";
 import { PeoplePicker, type PickedPerson } from "@/components/people-picker";
@@ -35,22 +35,32 @@ export default function CallsPage() {
   const [picked, setPicked] = useState<PickedPerson[]>([]);
   const [starting, setStarting] = useState(false);
   const [canSchedule, setCanSchedule] = useState(false);
+  const [historyEditable, setHistoryEditable] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const supabase = getSupabaseBrowserClient();
 
   const load = useCallback(async () => {
-    const { data, error: loadError } = await supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(50);
+    const [{ data: all, error: loadError }, hiddenRes] = await Promise.all([
+      supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(150),
+      // Calls I deleted from my history (needs the call-history database update; ignored before it).
+      supabase.from("call_history_hidden").select("call_id"),
+    ]);
     if (loadError) {
       setError(friendlyError(loadError, "Couldn't load call history."));
       return;
     }
-    const ids = (data ?? []).map((c) => c.id);
+    setHistoryEditable(!hiddenRes.error);
+    const hiddenIds = new Set((hiddenRes.data ?? []).map((h) => h.call_id));
+    const data = (all ?? []).filter((c) => !hiddenIds.has(c.id)).slice(0, 50);
+    const ids = data.map((c) => c.id);
     const { data: parts } = ids.length
       ? await supabase.from("call_participants").select("call_id, user_id").in("call_id", ids)
       : { data: [] as { call_id: string; user_id: string }[] };
     const counts = new Map<string, Set<string>>();
     for (const p of parts ?? []) counts.set(p.call_id, (counts.get(p.call_id) ?? new Set()).add(p.user_id));
     setError(null);
-    setCalls((data ?? []).map((c) => ({ ...c, participantCount: counts.get(c.id)?.size ?? 0 })));
+    setCalls(data.map((c) => ({ ...c, participantCount: counts.get(c.id)?.size ?? 0 })));
   }, [supabase]);
 
   useEffect(() => {
@@ -81,6 +91,23 @@ export default function CallsPage() {
       return;
     }
     router.push(`/call/${data}?media=${startOpen}`);
+  }
+
+  async function deleteFromHistory(c: CallRow) {
+    const { error: e } = await supabase.rpc("delete_call_history", { p_call_ids: [c.id] });
+    if (e) return push({ tone: "error", title: "Couldn't delete the call", description: friendlyError(e) });
+    setCalls((list) => (list ?? []).filter((x) => x.id !== c.id));
+    push({ tone: "success", title: "Removed from your call history" });
+  }
+
+  async function clearHistory() {
+    setClearing(true);
+    const { error: e } = await supabase.rpc("clear_call_history");
+    setClearing(false);
+    setClearOpen(false);
+    if (e) return push({ tone: "error", title: "Couldn't clear call history", description: friendlyError(e) });
+    push({ tone: "success", title: "Call history cleared", description: "Only for you - others keep theirs." });
+    void load();
   }
 
   const ready = config.status === "ready";
@@ -182,9 +209,17 @@ export default function CallsPage() {
         </section>
 
         <section className="mt-8" aria-labelledby="history-heading">
-          <h2 id="history-heading" className="text-sm font-semibold uppercase tracking-wide text-ink-500">
-            Recent calls
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="history-heading" className="text-sm font-semibold uppercase tracking-wide text-ink-500">
+              Recent calls
+            </h2>
+            {historyEditable && past.length ? (
+              <button type="button" onClick={() => setClearOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-ink-600 hover:bg-ink-100 hover:text-danger-600">
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Clear history
+              </button>
+            ) : null}
+          </div>
           <div className="mt-3 overflow-hidden rounded-2xl border border-line bg-white">
             {calls === null ? (
               <SkeletonRows rows={4} />
@@ -196,7 +231,7 @@ export default function CallsPage() {
                   const label = titles.get(c.conversation_id);
                   const starter = c.started_by === session.userId ? "You" : (c.started_by && people.get(c.started_by)?.display_name) || "Someone";
                   return (
-                    <li key={c.id} className="flex items-center gap-3 px-4 py-3">
+                    <li key={c.id} className="group flex items-center gap-3 px-4 py-3">
                       <span className="flex h-9 w-9 items-center justify-center rounded-full bg-ink-100 text-ink-600">
                         {c.media === "audio" ? <Phone className="h-4 w-4" aria-hidden="true" /> : <Video className="h-4 w-4" aria-hidden="true" />}
                       </span>
@@ -213,6 +248,17 @@ export default function CallsPage() {
                           {c.participantCount === 1 ? "person" : "people"}
                         </div>
                       </div>
+                      {historyEditable ? (
+                        <button
+                          type="button"
+                          onClick={() => void deleteFromHistory(c)}
+                          aria-label={`Delete call with ${label?.title ?? "colleague"} from history`}
+                          title="Delete from history"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-400 opacity-100 hover:bg-danger-50 hover:text-danger-600 focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      ) : null}
                     </li>
                   );
                 })}
@@ -222,6 +268,16 @@ export default function CallsPage() {
         </section>
       </div>
 
+      <ConfirmDialog
+        open={clearOpen}
+        busy={clearing}
+        title="Clear your call history?"
+        description="All ended calls are removed from your history. Other people keep theirs, and live calls stay until they end."
+        confirmLabel="Clear history"
+        tone="danger"
+        onConfirm={() => void clearHistory()}
+        onClose={() => setClearOpen(false)}
+      />
       <Dialog
         open={startOpen !== null}
         onClose={() => setStartOpen(null)}

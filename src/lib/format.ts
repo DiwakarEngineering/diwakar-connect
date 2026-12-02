@@ -56,7 +56,12 @@ export function dayLabel(iso: string, now = new Date()): string {
 
 export function initials(name: string | null | undefined): string {
   if (!name) return "?";
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  // Ignore notes in brackets ("Aditya Kumar Gaur (you)", "Test Asha (QA)") and stray symbols.
+  const parts = name
+    .replace(/\([^)]*\)/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /^[\p{L}\p{N}]/u.test(w));
   if (parts.length === 0) return "?";
   const first = parts[0]?.[0] ?? "";
   const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "";

@@ -31,6 +31,9 @@ import type { Attachment, ConversationMeta, Message } from "./types";
 import { useConversationApprovals, type ApprovalKind } from "@/components/approvals/approvals";
 import { ApprovalCard } from "@/components/approvals/approval-card";
 import { ApprovalDialog } from "@/components/approvals/approval-dialog";
+import { useConversationPolls } from "@/components/polls/polls";
+import { PollCard } from "@/components/polls/poll-card";
+import { PollDialog } from "@/components/polls/poll-dialog";
 
 type Panel =
   | { type: "thread"; rootId: string }
@@ -164,14 +167,19 @@ function ReadyConversation({
 
   // Approvals, bills and documents: cards in the chat, created from the composer's "+" menu.
   const approvals = useConversationApprovals(meta.id);
+  const polls = useConversationPolls(meta.id);
+  const [pollOpen, setPollOpen] = useState(false);
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
   const approverChoices = useMemo(() => otherMemberIds.map((id) => people.get(id)).filter((p): p is NonNullable<typeof p> => !!p && p.employment_status === "active"), [otherMemberIds, people]);
   const cardFor = useCallback(
     (m: Message, attachments: Attachment[]) => {
+      if (m.deleted_at) return null;
+      const poll = polls.byMessage.get(m.id);
+      if (poll) return <PollCard poll={poll} me={me} isAdmin={isAdmin} people={people} onChanged={() => void polls.reload()} />;
       const a = approvals.byMessage.get(m.id);
-      return a && !m.deleted_at ? <ApprovalCard approval={a} me={me} people={people} attachments={attachments} onChanged={() => void approvals.reload()} /> : null;
+      return a ? <ApprovalCard approval={a} me={me} people={people} attachments={attachments} onChanged={() => void approvals.reload()} /> : null;
     },
-    [approvals, me, people],
+    [approvals, isAdmin, me, people, polls],
   );
   const receiptFor = useCallback(
     (m: Message): "sent" | "delivered" | "read" | null => {
@@ -432,6 +440,7 @@ function ReadyConversation({
           onTyping={notifyTyping}
           onStopTyping={notifyStopped}
           onCreate={meta.canPost && approvals.available ? setCreating : undefined}
+          onCreatePoll={meta.canPost && polls.available ? () => setPollOpen(true) : undefined}
         />
         <ApprovalDialog
           open={creating !== null}
@@ -443,6 +452,7 @@ function ReadyConversation({
           maxAttachmentMb={settings.max_attachment_mb}
           onCreated={() => void approvals.reload()}
         />
+        <PollDialog open={pollOpen} onClose={() => setPollOpen(false)} conversationId={meta.id} me={me} onCreated={() => void polls.reload()} />
       </section>
 
       {panel?.type === "thread" ? (

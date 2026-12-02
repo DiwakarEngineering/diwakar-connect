@@ -182,6 +182,18 @@ export function CallView({ conversationId, media, title }: { conversationId: str
         .on(RoomEvent.ConnectionQualityChanged, bump)
         .on(RoomEvent.ParticipantAttributesChanged, bump)
         .on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: Participant, _kind?: unknown, topic?: string) => {
+          // People were added to this 1:1 call on the website: follow everyone to the group call.
+          if (topic === "move" && participant) {
+            try {
+              const msg = JSON.parse(new TextDecoder().decode(payload)) as { conversationId?: string; media?: string };
+              if (msg.conversationId && /^[0-9a-f-]{36}$/i.test(msg.conversationId) && msg.conversationId !== conversationId) {
+                router.replace({ pathname: "/call/[conversationId]", params: { conversationId: msg.conversationId, media: msg.media === "audio" ? "audio" : "video" } });
+              }
+            } catch {
+              /* ignore malformed data messages */
+            }
+            return;
+          }
           if (topic !== "reactions" || !participant) return;
           try {
             const msg = JSON.parse(new TextDecoder().decode(payload)) as { emoji?: string };

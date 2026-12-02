@@ -981,6 +981,56 @@ async function main() {
     assert(c.status === "cancelled", "not cancelled");
   });
 
+  await check("call history: each person deletes only from their own history; live calls stay", async () => {
+    const ended = await service(({ one }) => one("insert into public.calls (conversation_id, started_by, room_name, media, status, ended_at) values ($1, $2, 'hist-1', 'audio', 'ended', now()) returning id", [dm, alice]));
+    const live = await service(({ one }) => one("insert into public.calls (conversation_id, started_by, room_name, media) values ($1, $2, 'hist-2', 'video') returning id", [dm, alice]));
+    const n = (await as(alice, ({ one }) => one("select public.delete_call_history(array[$1, $2]::uuid[]) as n", [ended.id, live.id]))).n;
+    assert(n === 1, `expected 1 deleted (live call kept), got ${n}`);
+    const mine = await as(alice, ({ q }) => q("select call_id from public.call_history_hidden"));
+    assert(mine.length === 1 && mine[0].call_id === ended.id, "alice's deleted list wrong");
+    const bobs = await as(bob, ({ q }) => q("select call_id from public.call_history_hidden"));
+    assert(bobs.length === 0, "deletion leaked to bob");
+    const n2 = (await as(mallory, ({ one }) => one("select public.delete_call_history(array[$1]::uuid[]) as n", [ended.id]))).n;
+    assert(n2 === 0, "outsider could touch a call they can't see");
+    await service(({ q }) => q("update public.calls set status = 'ended', ended_at = now() where id = $1", [live.id]));
+    const n3 = (await as(bob, ({ one }) => one("select public.clear_call_history() as n"))).n;
+    assert(n3 >= 2, "clear all didn't cover bob's calls");
+  });
+
+  await check("polls: members vote (single / multiple), anonymous hides voters, closing stops votes", async () => {
+    const send = (body) => as(alice, ({ one }) => one("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, $3) returning id", [dm, alice, body]));
+    const m1 = (await send("Poll: Lunch?")).id;
+    await expectError(as(alice, ({ q }) => q("select public.create_poll($1, 'Lunch?', array['Pizza']::text[])", [m1])), /2 to 10 options/);
+    const poll = (await as(alice, ({ one }) => one("select public.create_poll($1, 'Lunch?', array['Pizza','Thali','Salad']::text[]) as id", [m1]))).id;
+    const opts = await as(bob, ({ q }) => q("select id, label from public.poll_options where poll_id = $1 order by position", [poll]));
+    assert(opts.length === 3, "options not visible to members");
+    await expectError(as(bob, ({ q }) => q("select public.vote_poll($1, array[$2, $3]::uuid[])", [poll, opts[0].id, opts[1].id])), /Choose one option/);
+    await as(bob, ({ q }) => q("select public.vote_poll($1, array[$2]::uuid[])", [poll, opts[1].id]));
+    await as(alice, ({ q }) => q("select public.vote_poll($1, array[$2]::uuid[])", [poll, opts[1].id]));
+    let r = await as(alice, ({ q }) => q("select option_id, votes, mine, voter_ids from public.poll_results(array[$1]::uuid[])", [poll]));
+    const thali = r.find((x) => x.option_id === opts[1].id);
+    assert(thali.votes === 2 && thali.mine === true && thali.voter_ids.includes(bob), "results wrong");
+    // Changing a vote replaces it.
+    await as(bob, ({ q }) => q("select public.vote_poll($1, array[$2]::uuid[])", [poll, opts[0].id]));
+    r = await as(bob, ({ q }) => q("select option_id, votes from public.poll_results(array[$1]::uuid[])", [poll]));
+    assert(r.find((x) => x.option_id === opts[1].id).votes === 1 && r.find((x) => x.option_id === opts[0].id).votes === 1, "vote not replaced");
+    // Outsiders see nothing and can't vote.
+    const out = await as(mallory, ({ q }) => q("select * from public.poll_results(array[$1]::uuid[])", [poll]));
+    assert(out.length === 0, "outsider saw results");
+    await expectError(as(mallory, ({ q }) => q("select public.vote_poll($1, array[$2]::uuid[])", [poll, opts[0].id])), /not found/);
+    // Anonymous: counts only.
+    const m2 = (await send("Poll: Anonymous")).id;
+    const anon = (await as(alice, ({ one }) => one("select public.create_poll($1, 'Rate the training', array['Good','OK','Poor']::text[], true, true) as id", [m2]))).id;
+    const aOpts = await as(bob, ({ q }) => q("select id from public.poll_options where poll_id = $1 order by position", [anon]));
+    await as(bob, ({ q }) => q("select public.vote_poll($1, array[$2, $3]::uuid[])", [anon, aOpts[0].id, aOpts[1].id]));
+    const ar = await as(alice, ({ q }) => q("select votes, voter_ids from public.poll_results(array[$1]::uuid[])", [anon]));
+    assert(ar.every((x) => x.voter_ids === null) && ar.reduce((n, x) => n + x.votes, 0) === 2, "anonymous poll exposed voters");
+    // Only the creator closes; then no more votes.
+    await expectError(as(bob, ({ q }) => q("select public.close_poll($1)", [poll])), /Only the person who created/);
+    await as(alice, ({ q }) => q("select public.close_poll($1)", [poll]));
+    await expectError(as(bob, ({ q }) => q("select public.vote_poll($1, array[$2]::uuid[])", [poll, opts[2].id])), /closed/);
+  });
+
   await check("delivered receipts are recorded and visible only to members", async () => {
     await as(bob, ({ q }) => q("select public.mark_conversations_delivered()"));
     const r = await as(alice, ({ q }) => q("select user_id, last_delivered_at from public.get_message_receipts($1)", [dm]));

@@ -196,6 +196,16 @@ export function NewConversation() {
   const showList = focused && (query.trim().length > 0 || recipients.length === 0) && (suggestions.length > 0 || searching);
   const existing = existingId ? convs.find((c) => c.conversation_id === existingId) : undefined;
 
+  /** Your own chat, like WhatsApp's "Message yourself" (notes, reminders, files). */
+  async function messageYourself() {
+    const { data, error } = await supabase.rpc("get_or_create_direct_conversation", { p_other_user: me });
+    if (error || !data) {
+      push({ tone: "error", title: "Couldn't open your notes chat", description: friendlyError(error) });
+      return;
+    }
+    router.push(`/chat/${data}`);
+  }
+
   return (
     <section className="flex h-full min-h-0 flex-col bg-white" aria-label="New chat">
       <div className="flex shrink-0 items-start gap-2 border-b-2 border-brand-500 px-3 py-2 md:px-5">
@@ -339,6 +349,19 @@ export function NewConversation() {
                     <Input value={groupTitle} maxLength={80} onChange={(e) => setGroupTitle(e.target.value)} placeholder="e.g. Bhojusar site crew" />
                   </Field>
                 </div>
+              ) : null}
+              {recipients.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void messageYourself()}
+                  className="mt-2 flex w-full max-w-sm items-center gap-3 rounded-xl border border-line bg-white px-3 py-2.5 text-left hover:bg-canvas"
+                >
+                  <Avatar name={session.profile.display_name} path={session.profile.avatar_path} userId={me} size="sm" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-ink-900">Message yourself</span>
+                    <span className="block text-xs text-ink-500">Notes, reminders and files only you can see</span>
+                  </span>
+                </button>
               ) : null}
             </>
           )}

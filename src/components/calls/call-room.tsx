@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { isUuid } from "@/lib/ids";
 import clsx from "clsx";
 import {
   ConnectionState,
@@ -50,6 +51,7 @@ import { usePeopleById } from "@/components/providers/people-provider";
 import { useConversationMeta } from "@/components/conversation/use-conversation-meta";
 import { readApiError } from "@/lib/errors";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
 import { isDemoMode } from "@/lib/env";
 import { useCallConfig } from "./use-call-config";
 import { AudioTrack, ParticipantTile, VideoElement } from "./participant-tile";
@@ -478,6 +480,19 @@ export function CallRoom({ conversationId, initialMedia }: { conversationId: str
       })
       .on(RoomEvent.ConnectionQualityChanged, bump)
       .on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: Participant, _kind?: unknown, topic?: string) => {
+        // Someone added people to this 1:1 call: everyone moves to the new group call.
+        if (topic === "move" && participant) {
+          try {
+            const msg = JSON.parse(new TextDecoder().decode(payload)) as { conversationId?: string; media?: string };
+            if (msg.conversationId && isUuid(msg.conversationId) && msg.conversationId !== conversationId) {
+              push({ tone: "info", title: "Moving to the group call", description: "People were added, so this call continues as a group call." });
+              router.replace(`/call/${msg.conversationId}?media=${msg.media === "audio" ? "audio" : "video"}&answer=1`);
+            }
+          } catch {
+            // Ignore malformed data messages.
+          }
+          return;
+        }
         if (topic !== "reactions" || !participant) return;
         try {
           const msg = JSON.parse(new TextDecoder().decode(payload)) as { emoji?: string };
@@ -619,6 +634,39 @@ export function CallRoom({ conversationId, initialMedia }: { conversationId: str
     });
     setInvitees([]);
     setInviteOpen(false);
+  }
+
+  /**
+   * Adding people to a 1:1 call turns it into a group call: a group chat with everyone
+   * (an existing one with exactly these people is reused), and everyone moves there.
+   * The new people are rung when the group call starts.
+   */
+  async function moveToGroup() {
+    const room = roomRef.current;
+    if (!room || !meta?.otherUserId || invitees.length === 0) return;
+    setInviting(true);
+    const others = Array.from(new Set([meta.otherUserId, ...invitees.map((p) => p.id)])).filter((id) => id !== session.userId);
+    const supabase = getSupabaseBrowserClient();
+    const found = await supabase.rpc("find_group_conversation", { p_member_ids: others });
+    let groupId = !found.error && found.data ? found.data : null;
+    if (!groupId) {
+      const created = await supabase.rpc("create_group_conversation", { p_member_ids: others, p_title: null });
+      if (created.error || !created.data) {
+        setInviting(false);
+        push({ tone: "error", title: "Couldn't add people", description: friendlyError(created.error) });
+        return;
+      }
+      groupId = created.data;
+    }
+    const media = callRef.current?.media ?? "video";
+    await room.localParticipant
+      .publishData(new TextEncoder().encode(JSON.stringify({ conversationId: groupId, media })), { reliable: true, topic: "move" })
+      .catch(() => undefined);
+    setInviting(false);
+    setInvitees([]);
+    setInviteOpen(false);
+    // Give the others a moment to receive the message, then move too.
+    setTimeout(() => router.replace(`/call/${groupId}?media=${media}&answer=1`), 400);
   }
 
   // --- Derived view state ---------------------------------------------------
@@ -853,7 +901,7 @@ export function CallRoom({ conversationId, initialMedia }: { conversationId: str
     },
     { label: "Device settings", icon: <Settings className="h-4 w-4" />, onSelect: () => setSettingsOpen(true) },
     { label: fullscreen ? "Exit full screen" : "Full screen", icon: fullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />, onSelect: () => void toggleFullscreen() },
-    ...(meta?.kind !== "direct" ? [{ label: "Invite people", icon: <UserPlus className="h-4 w-4" />, onSelect: () => setInviteOpen(true) }] : []),
+    { label: meta?.kind === "direct" ? "Add people" : "Invite people", icon: <UserPlus className="h-4 w-4" />, onSelect: () => setInviteOpen(true) },
     ...(canEndForAll
       ? [{ type: "separator" as const }, { label: "End meeting for everyone", icon: <PhoneOff className="h-4 w-4" />, danger: true, onSelect: () => void endForAll() }]
       : []),
@@ -1088,7 +1136,7 @@ export function CallRoom({ conversationId, initialMedia }: { conversationId: str
             people={people}
             rings={rings}
             canModerate={canModerate}
-            canInvite={meta?.kind !== "direct"}
+            canInvite
             onInvite={() => setInviteOpen(true)}
             onCopyLink={copyLink}
             onMute={(id) => void moderate("mute", id)}
@@ -1157,36 +1205,36 @@ export function CallRoom({ conversationId, initialMedia }: { conversationId: str
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
         busy={inviting}
-        title="Invite to this call"
+        title={meta?.kind === "direct" ? "Add people to this call" : "Invite to this call"}
         description={
           meta?.kind === "direct"
-            ? undefined
+            ? "This turns the call into a group call: everyone moves to a group chat with the people you add, and they're rung."
             : meta?.kind === "group"
               ? "Invitees are added to the group chat and notified."
               : "People need access to this channel to join."
         }
         footer={
-          meta?.kind === "direct" ? (
-            <Button onClick={() => setInviteOpen(false)}>Close</Button>
-          ) : (
-            <>
-              <Button onClick={() => setInviteOpen(false)} disabled={inviting}>
-                Cancel
-              </Button>
-              <Button variant="primary" loading={inviting} disabled={invitees.length === 0} onClick={() => void sendInvites()}>
-                Send invite
-              </Button>
-            </>
-          )
+          <>
+            <Button onClick={() => setInviteOpen(false)} disabled={inviting}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={inviting}
+              disabled={invitees.length === 0}
+              onClick={() => void (meta?.kind === "direct" ? moveToGroup() : sendInvites())}
+            >
+              {meta?.kind === "direct" ? "Add and continue as group call" : "Send invite"}
+            </Button>
+          </>
         }
       >
-        {meta?.kind === "direct" ? (
-          <p className="text-sm text-ink-600">
-            Direct calls are between two people. To bring others in, start the call from a group chat or channel.
-          </p>
-        ) : (
-          <PeoplePicker selected={invitees} onChange={setInvitees} excludeIds={participants.map((p) => p.identity)} max={20} />
-        )}
+        <PeoplePicker
+          selected={invitees}
+          onChange={setInvitees}
+          excludeIds={[...participants.map((p) => p.identity), ...(meta?.otherUserId ? [meta.otherUserId] : []), session.userId]}
+          max={20}
+        />
       </Dialog>
     </div>
   );

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { CircleCheck, FileText, IndianRupee, Paperclip, Plus, SendHorizontal, Smile, X, File as FileIcon } from "lucide-react";
+import { BarChart3, CircleCheck, FileText, IndianRupee, Paperclip, Plus, SendHorizontal, Smile, X, File as FileIcon } from "lucide-react";
 import { Menu } from "@/components/ui/menu";
 import { Avatar } from "@/components/ui/avatar";
 import { useToast } from "@/components/ui/toast";
@@ -28,6 +28,8 @@ type Props = {
   autoFocus?: boolean;
   /** Approvals, bills and documents ("+" menu); omitted where they aren't available (threads). */
   onCreate?: (kind: "general" | "bill" | "document") => void;
+  /** "Create a poll" in the same "+" menu. */
+  onCreatePoll?: () => void;
 };
 
 const ALLOWED = new Set<string>(ALLOWED_ATTACHMENT_TYPES);
@@ -45,6 +47,7 @@ export function Composer({
   compact,
   autoFocus,
   onCreate,
+  onCreatePoll,
 }: Props) {
   const { push } = useToast();
   const [text, setText] = useState("");
@@ -341,7 +344,7 @@ export function Composer({
                   e.target.value = "";
                 }}
               />
-              {onCreate ? (
+              {onCreate || onCreatePoll ? (
                 <Menu
                   label="Approvals, bills and documents"
                   side="top"
@@ -350,9 +353,14 @@ export function Composer({
                   trigger={<Plus className="h-4 w-4" aria-hidden="true" />}
                   menuClassName="w-72"
                   items={[
-                    { label: "Request approval", hint: "Approve / reject", icon: <CircleCheck className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("general") },
-                    { label: "Share a bill", hint: "Amount, GST, photo", icon: <IndianRupee className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("bill") },
-                    { label: "Share a document", hint: "Optional sign-off", icon: <FileText className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("document") },
+                    ...(onCreate
+                      ? [
+                          { label: "Request approval", hint: "Approve / reject", icon: <CircleCheck className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("general") },
+                          { label: "Share a bill", hint: "Amount, GST, photo", icon: <IndianRupee className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("bill") },
+                          { label: "Share a document", hint: "Optional sign-off", icon: <FileText className="h-4 w-4" aria-hidden="true" />, onSelect: () => onCreate("document") },
+                        ]
+                      : []),
+                    ...(onCreatePoll ? [{ label: "Create a poll", hint: "Vote, live results", icon: <BarChart3 className="h-4 w-4" aria-hidden="true" />, onSelect: onCreatePoll }] : []),
                   ]}
                 />
               ) : null}
