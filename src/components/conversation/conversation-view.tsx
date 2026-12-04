@@ -34,6 +34,8 @@ import { ApprovalDialog } from "@/components/approvals/approval-dialog";
 import { useConversationPolls } from "@/components/polls/polls";
 import { PollCard } from "@/components/polls/poll-card";
 import { PollDialog } from "@/components/polls/poll-dialog";
+import { useMessageCards } from "@/components/cards/message-cards";
+import { TableCardView } from "@/components/cards/table-card";
 
 type Panel =
   | { type: "thread"; rootId: string }
@@ -168,18 +170,22 @@ function ReadyConversation({
   // Approvals, bills and documents: cards in the chat, created from the composer's "+" menu.
   const approvals = useConversationApprovals(meta.id);
   const polls = useConversationPolls(meta.id);
+  const cards = useMessageCards(meta.id);
+  const appNameFor = useCallback((m: Message) => cards.byMessage.get(m.id)?.source, [cards]);
   const [pollOpen, setPollOpen] = useState(false);
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
   const approverChoices = useMemo(() => otherMemberIds.map((id) => people.get(id)).filter((p): p is NonNullable<typeof p> => !!p && p.employment_status === "active"), [otherMemberIds, people]);
   const cardFor = useCallback(
     (m: Message, attachments: Attachment[]) => {
       if (m.deleted_at) return null;
+      const tc = cards.byMessage.get(m.id);
+      if (tc) return <TableCardView card={tc.payload} source={tc.source} />;
       const poll = polls.byMessage.get(m.id);
       if (poll) return <PollCard poll={poll} me={me} isAdmin={isAdmin} people={people} onChanged={() => void polls.reload()} />;
       const a = approvals.byMessage.get(m.id);
       return a ? <ApprovalCard approval={a} me={me} people={people} attachments={attachments} onChanged={() => void approvals.reload()} /> : null;
     },
-    [approvals, isAdmin, me, people, polls],
+    [approvals, cards, isAdmin, me, people, polls],
   );
   const receiptFor = useCallback(
     (m: Message): "sent" | "delivered" | "read" | null => {
@@ -428,6 +434,7 @@ function ReadyConversation({
           onPin={meta.canPost ? onPin : undefined}
           onForward={setForwarding}
           cardFor={cardFor}
+          appNameFor={appNameFor}
         />
         <Composer
           placeholder={isChannel ? `Post in #${meta.title}` : `Message ${meta.title}`}

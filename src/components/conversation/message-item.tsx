@@ -24,6 +24,8 @@ export type MessageItemProps = {
   attachments: Attachment[];
   /** Shown instead of the text and files (approval requests). */
   card?: ReactNode;
+  /** Name of the app that posted the message (incoming webhooks have no person as sender). */
+  appName?: string;
   replyCount: number;
   parent: Message | undefined;
   parentSenderName: string | undefined;
@@ -129,6 +131,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
     reactions,
     attachments,
     card,
+    appName,
     replyCount,
     parent,
     parentSenderName,
@@ -142,7 +145,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
     receipt,
   } = props;
   const [editing, setEditing] = useState(false);
-  const senderName = sender?.display_name ?? (message.sender_id ? "Former employee" : "Diwakar Connect");
+  const senderName = sender?.display_name ?? (message.sender_id ? "Former employee" : (appName ?? "Diwakar Connect"));
   const deleted = !!message.deleted_at;
 
   if (message.kind === "system") {

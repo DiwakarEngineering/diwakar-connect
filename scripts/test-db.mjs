@@ -539,6 +539,34 @@ async function main() {
     assert(m.length === 0, "mallory sees channels");
   });
 
+  await check("incoming webhooks: owners create them, the secret is checked, members see the card", async () => {
+    await expectError(as(alice, ({ q }) => q("select * from public.create_incoming_webhook($1, 'Suite')", [general])), /Only team owners/);
+    const hook = await as(manager, ({ one }) => one("select webhook_id, secret from public.create_incoming_webhook($1, 'Diwakar Suite')", [general]));
+    assert(hook.secret.length >= 48, "secret too short");
+    const stored = await rows("select secret_hash from public.incoming_webhooks where id = $1", [hook.webhook_id]);
+    assert(stored[0].secret_hash !== hook.secret, "secret stored in plain text");
+    // Nobody reads the table directly; members can't call the poster.
+    const direct = await as(manager, ({ q }) => q("select * from public.incoming_webhooks"));
+    assert(direct.length === 0, "webhook rows readable directly");
+    await expectError(as(manager, ({ q }) => q("select public.post_incoming_webhook($1, $2, 'hi')", [hook.webhook_id, hook.secret])), /permission denied/);
+    await expectError(service(({ q }) => q("select public.post_incoming_webhook($1, 'wrong', 'hi')", [hook.webhook_id])), /wrong secret/);
+    await expectError(service(({ q }) => q("select public.post_incoming_webhook($1, $2, '', '{\"type\":\"chart\"}'::jsonb)", [hook.webhook_id, hook.secret])), /must be "table"/);
+    const card = { type: "table", title: "O&M Team Performance", subtitle: "03 Dec 2026", columns: [{ header: "Technician" }, { header: "Total /100", align: "right" }], rows: [["Test Ravi", "82"]] };
+    const msgId = (await service(({ one }) => one("select public.post_incoming_webhook($1, $2, '', $3::jsonb) as id", [hook.webhook_id, hook.secret, JSON.stringify(card)]))).id;
+    const msg = await as(alice, ({ one }) => one("select sender_id, body from public.messages where id = $1", [msgId]));
+    assert(msg.sender_id === null && msg.body === "O&M Team Performance · 03 Dec 2026", `message wrong: ${JSON.stringify(msg)}`);
+    const seen = await as(alice, ({ q }) => q("select source, payload from public.message_cards where message_id = $1", [msgId]));
+    assert(seen.length === 1 && seen[0].source === "Diwakar Suite" && seen[0].payload.rows[0][0] === "Test Ravi", "member can't read the card");
+    const out = await as(mallory, ({ q }) => q("select * from public.message_cards where message_id = $1", [msgId]));
+    assert(out.length === 0, "outsider read the card");
+    const list = await as(manager, ({ q }) => q("select name, post_count from public.list_incoming_webhooks($1)", [general]));
+    assert(list.length === 1 && list[0].post_count === 1, "list wrong");
+    await expectError(as(alice, ({ q }) => q("select * from public.list_incoming_webhooks($1)", [general])), /Only team owners/);
+    // Revoked: posting stops.
+    await as(manager, ({ q }) => q("select public.revoke_incoming_webhook($1)", [hook.webhook_id]));
+    await expectError(service(({ q }) => q("select public.post_incoming_webhook($1, $2, 'hi')", [hook.webhook_id, hook.secret])), /wrong secret/);
+  });
+
   console.log("\nAttachments and storage");
 
   await check("attachment uploads are scoped to conversation and uploader", async () => {

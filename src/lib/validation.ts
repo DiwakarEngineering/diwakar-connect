@@ -111,3 +111,22 @@ export function safeNextPath(next: string | null | undefined, fallback = "/"): s
     return fallback;
   }
 }
+
+/** A table card posted by another app through an incoming webhook (e.g. the daily Team Performance). */
+const cell = z.union([z.string().max(1000), z.number(), z.null()]).transform((v) => (v === null ? "" : String(v)));
+export const tableCardSchema = z.object({
+  type: z.literal("table"),
+  title: z.string().trim().min(1).max(200),
+  subtitle: z.string().trim().max(200).optional(),
+  summary: z.array(z.object({ label: z.string().trim().min(1).max(40), value: z.string().trim().max(80) })).max(8).optional(),
+  columns: z.array(z.object({ header: z.string().trim().min(1).max(60), align: z.enum(["left", "right", "center"]).optional() })).min(1).max(24),
+  rows: z.array(z.array(cell).max(24)).max(1000),
+  /** Cell values to colour, e.g. {"Good": "good", "Average": "warn", "Critical": "bad"}. */
+  tones: z.record(z.string().max(60), z.enum(["good", "warn", "bad"])).optional(),
+  footer: z.string().trim().max(300).optional(),
+  link: z.object({ label: z.string().trim().min(1).max(40), url: z.string().url().max(500).refine((u) => u.startsWith("https://"), "must start with https://") }).optional(),
+});
+export type TableCard = z.infer<typeof tableCardSchema>;
+export const webhookPostSchema = z
+  .object({ text: z.string().trim().max(4000).optional(), card: tableCardSchema.optional() })
+  .refine((v) => !!v.text || !!v.card, "Send text or a card.");

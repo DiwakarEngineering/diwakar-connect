@@ -9,7 +9,7 @@ import { useToast } from "@/components/ui/toast";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
-import { Archive, Bell, BellOff, ChevronDown, Compass, Eye, EyeOff, Hash, Link2, Lock, MoreHorizontal, Pencil, Pin, PinOff, Plus, Settings } from "lucide-react";
+import { Archive, Bell, BellOff, ChevronDown, Compass, Eye, EyeOff, Hash, Link2, Lock, MoreHorizontal, Pencil, Pin, PinOff, Plug, Plus, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { CountBadge } from "@/components/ui/badge";
@@ -18,6 +18,7 @@ import { useSession } from "@/components/providers/session-provider";
 import { canCreateTeams } from "@/lib/session";
 import { groupByTeam, useMyChannels, type ChannelRow } from "./use-teams";
 import { ChannelDialog, TeamDialog } from "./team-dialogs";
+import { WebhooksDialog } from "./webhooks-dialog";
 
 export function TeamsSidebar() {
   const pathname = usePathname();
@@ -29,6 +30,7 @@ export function TeamsSidebar() {
   const [showHidden, setShowHidden] = useState<Set<string>>(new Set());
   const [createOpen, setCreateOpen] = useState(false);
   const [renaming, setRenaming] = useState<Tables<"channels"> | null>(null);
+  const [webhooksFor, setWebhooksFor] = useState<ChannelRow | null>(null);
   const supabase = getSupabaseBrowserClient();
 
   async function setPref(c: ChannelRow, patch: { p_is_muted?: boolean; p_is_pinned?: boolean }) {
@@ -81,6 +83,7 @@ export function TeamsSidebar() {
       { type: "separator" as const },
       ...(canManage ? [{ label: "Manage channel", icon: <Settings className="h-4 w-4" aria-hidden="true" />, onSelect: () => router.push(`/teams/${c.team_id}`) }] : []),
       { label: "Get link to channel", icon: <Link2 className="h-4 w-4" aria-hidden="true" />, onSelect: () => copyLink(c) },
+      ...(canManage ? [{ label: "Incoming webhooks", icon: <Plug className="h-4 w-4" aria-hidden="true" />, onSelect: () => setWebhooksFor(c) }] : []),
       ...(canManage && !c.is_general ? [{ label: "Rename channel", icon: <Pencil className="h-4 w-4" aria-hidden="true" />, onSelect: () => void openRename(c) }] : []),
     ];
   };
@@ -231,6 +234,7 @@ export function TeamsSidebar() {
           })
         )}
       </nav>
+      {webhooksFor ? <WebhooksDialog open onClose={() => setWebhooksFor(null)} conversationId={webhooksFor.conversation_id} channelName={webhooksFor.channel_name} /> : null}
       <TeamDialog open={createOpen} onClose={() => setCreateOpen(false)} onSaved={() => void reload()} />
       {renaming ? (
         <ChannelDialog

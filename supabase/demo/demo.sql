@@ -43,7 +43,7 @@ declare t text;
 begin
   foreach t in array array['messages', 'message_reactions', 'attachments', 'notifications', 'calls',
                            'call_participants', 'conversation_members', 'profiles',
-                           'approval_requests', 'approval_approvers', 'polls'] loop
+                           'approval_requests', 'approval_approvers', 'polls', 'message_cards'] loop
     execute format(
       'create trigger demo_notify after insert or update or delete on public.%I for each row execute function demo.notify_change()',
       t);

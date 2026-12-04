@@ -340,6 +340,7 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   message_reactions: ["message_id", "user_id", "emoji"],
   conversation_members: ["conversation_id", "user_id"],
   approval_approvers: ["request_id", "user_id"],
+  message_cards: ["message_id"],
 };
 
 export class DemoChannel {

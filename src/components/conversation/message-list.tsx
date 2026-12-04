@@ -39,6 +39,8 @@ type Props = {
   onForward?: (m: Message) => void;
   /** A card shown instead of the message's text and files (e.g. an approval request). */
   cardFor?: (m: Message, attachments: Attachment[]) => ReactNode;
+  /** The posting app's name for messages without a person as sender. */
+  appNameFor?: (m: Message) => string | undefined;
 };
 
 export function MessageList(props: Props) {
@@ -178,6 +180,7 @@ export function MessageList(props: Props) {
                 reactions={store.reactions.get(id) ?? []}
                 attachments={store.attachments.get(id) ?? []}
                 card={props.cardFor?.(m, store.attachments.get(id) ?? [])}
+                appName={m.sender_id ? undefined : props.appNameFor?.(m)}
                 replyCount={store.replyCounts.get(id) ?? 0}
                 parent={parent}
                 parentSenderName={parent?.sender_id ? people.get(parent.sender_id)?.display_name : undefined}

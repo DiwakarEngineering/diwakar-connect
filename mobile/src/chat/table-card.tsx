@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ExternalLink, Table2 } from "lucide-react-native";
+import { supabase } from "@/lib/supabase";
+import { colors } from "@/theme";
+
+export type TableCard = {
+  type: "table";
+  title: string;
+  subtitle?: string;
+  summary?: { label: string; value: string }[];
+  columns: { header: string; align?: "left" | "right" | "center" }[];
+  rows: string[][];
+  tones?: Record<string, "good" | "warn" | "bad">;
+  footer?: string;
+  link?: { label: string; url: string };
+};
+export type MessageCard = { message_id: string; source: string; payload: TableCard };
+
+/** Table cards posted into a conversation by other apps (incoming webhooks), live. */
+export function useMessageCards(conversationId: string) {
+  const [items, setItems] = useState<MessageCard[]>([]);
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from("message_cards").select("message_id, source, payload").eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(200);
+    // Before the webhooks database update is applied the table doesn't exist: plain messages.
+    if (error) return;
+    setItems((data ?? []).filter((c) => (c.payload as { type?: string } | null)?.type === "table") as unknown as MessageCard[]);
+  }, [conversationId]);
+  useEffect(() => {
+    const first = setTimeout(() => void load(), 0);
+    const channel = supabase
+      .channel(`cards:${conversationId}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "message_cards", filter: `conversation_id=eq.${conversationId}` }, () => void load())
+      .subscribe();
+    return () => {
+      clearTimeout(first);
+      void supabase.removeChannel(channel);
+    };
+  }, [conversationId, load]);
+  const byMessage = useMemo(() => new Map(items.map((c) => [c.message_id, c])), [items]);
+  return { byMessage };
+}
+
+const TONE = {
+  good: { bg: "#ECFBF1", fg: "#166534" },
+  warn: { bg: "#FFF8E6", fg: "#92400E" },
+  bad: { bg: "#FEF1F1", fg: "#9F1F1F" },
+} as const;
+const PREVIEW = 10;
+
+/** The table as a card in the chat, laid out like the sheet: scroll sideways for more columns. */
+export function TableCardView({ card, source }: { card: TableCard; source: string }) {
+  const { width } = useWindowDimensions();
+  const [all, setAll] = useState(false);
+  const rows = all ? card.rows : card.rows.slice(0, PREVIEW);
+  // Column widths from the longest text (header or cell), within limits.
+  const widths = useMemo(
+    () =>
+      card.columns.map((c, i) => {
+        const longest = Math.max(c.header.length, ...card.rows.map((r) => String(r[i] ?? "").length));
+        const last = i === card.columns.length - 1 && card.columns.length > 3;
+        return Math.min(last ? 240 : 170, Math.max(56, longest * 7 + 18));
+      }),
+    [card],
+  );
+  const align = (i: number) => card.columns[i]?.align ?? "left";
+
+  return (
+    <View style={[st.card, { width: Math.min(width - 80, 520) }]}>
+      <View style={st.head}>
+        <View style={st.icon}>
+          <Table2 size={16} color={colors.white} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={st.kicker}>{source.toUpperCase()}</Text>
+          <Text style={st.title}>{card.title}</Text>
+          {card.subtitle ? <Text style={st.subtitle}>{card.subtitle}</Text> : null}
+        </View>
+      </View>
+      {card.summary?.length ? (
+        <View style={st.summary}>
+          {card.summary.map((s) => (
+            <View key={s.label} style={st.stat}>
+              <Text style={st.statLabel} numberOfLines={1}>{s.label}</Text>
+              <Text style={st.statValue} numberOfLines={1}>{s.value}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled>
+        <View>
+          <View style={st.row}>
+            {card.columns.map((c, i) => (
+              <Text key={i} style={[st.th, { width: widths[i], textAlign: align(i) }]} numberOfLines={1}>
+                {c.header}
+              </Text>
+            ))}
+          </View>
+          {rows.map((r, ri) => (
+            <View key={ri} style={[st.row, { backgroundColor: ri % 2 ? colors.canvas : colors.white }]}>
+              {card.columns.map((_, ci) => {
+                const v = String(r[ci] ?? "");
+                const tone = card.tones?.[v];
+                return (
+                  <View key={ci} style={[st.td, { width: widths[ci], alignItems: align(ci) === "right" ? "flex-end" : align(ci) === "center" ? "center" : "flex-start" }]}>
+                    {tone ? (
+                      <Text style={[st.pill, { backgroundColor: TONE[tone].bg, color: TONE[tone].fg }]}>{v}</Text>
+                    ) : (
+                      <Text style={st.cell} numberOfLines={2}>{v}</Text>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+      <View style={st.foot}>
+        <Text style={st.footText}>
+          {card.rows.length} {card.rows.length === 1 ? "row" : "rows"} · scroll sideways for all columns
+        </Text>
+        {card.rows.length > PREVIEW ? (
+          <Pressable accessibilityRole="button" onPress={() => setAll((v) => !v)} hitSlop={8}>
+            <Text style={st.footBtn}>{all ? "Show fewer" : `Show all ${card.rows.length}`}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {card.link ? (
+        <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(card.link!.url)} style={st.link}>
+          <ExternalLink size={14} color={colors.brand700} />
+          <Text style={st.linkText}>{card.link.label}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+const st = StyleSheet.create({
+  card: { borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, overflow: "hidden" },
+  head: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 10, backgroundColor: colors.brand50, borderBottomWidth: 1, borderBottomColor: colors.line },
+  icon: { width: 30, height: 30, borderRadius: 8, backgroundColor: colors.brand600, alignItems: "center", justifyContent: "center" },
+  kicker: { fontSize: 10, fontWeight: "700", color: colors.brand700, letterSpacing: 0.4 },
+  title: { fontSize: 15, fontWeight: "700", color: colors.ink900 },
+  subtitle: { fontSize: 12, color: colors.ink600 },
+  summary: { flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 8, borderBottomWidth: 1, borderBottomColor: colors.line },
+  stat: { flexBasis: "48%", flexGrow: 1, backgroundColor: colors.canvas, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 5 },
+  statLabel: { fontSize: 11, color: colors.ink500 },
+  statValue: { fontSize: 14, fontWeight: "700", color: colors.ink900 },
+  row: { flexDirection: "row" },
+  th: { backgroundColor: colors.brand600, color: colors.white, fontSize: 11, fontWeight: "700", paddingHorizontal: 6, paddingVertical: 6, borderRightWidth: 1, borderRightColor: colors.brand700 },
+  td: { paddingHorizontal: 6, paddingVertical: 5, borderRightWidth: 1, borderBottomWidth: 1, borderColor: colors.line, justifyContent: "center" },
+  cell: { fontSize: 12, color: colors.ink800 },
+  pill: { fontSize: 11, fontWeight: "700", borderRadius: 9, paddingHorizontal: 7, paddingVertical: 1, overflow: "hidden" },
+  foot: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 7, borderTopWidth: 1, borderTopColor: colors.line },
+  footText: { flex: 1, fontSize: 11, color: colors.ink500 },
+  footBtn: { fontSize: 12, fontWeight: "700", color: colors.brand700 },
+  link: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },
+  linkText: { fontSize: 13, fontWeight: "600", color: colors.brand700 },
+});

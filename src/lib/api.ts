@@ -72,13 +72,13 @@ export function handler<Args extends unknown[]>(
  */
 const MAX_JSON_BYTES = 64 * 1024;
 
-export async function parseJson<T>(request: Request, schema: ZodSchema<T>): Promise<T> {
+export async function parseJson<T>(request: Request, schema: ZodSchema<T>, maxBytes = MAX_JSON_BYTES): Promise<T> {
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_JSON_BYTES) throw new ApiError("invalid_request", "Request body is too large.");
+  if (declared > maxBytes) throw new ApiError("invalid_request", "Request body is too large.");
   let raw: unknown;
   try {
     const text = await request.text();
-    if (text.length > MAX_JSON_BYTES) throw new ApiError("invalid_request", "Request body is too large.");
+    if (text.length > maxBytes) throw new ApiError("invalid_request", "Request body is too large.");
     raw = JSON.parse(text);
   } catch (e) {
     if (e instanceof ApiError) throw e;

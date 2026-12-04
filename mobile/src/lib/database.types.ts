@@ -290,6 +290,12 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      message_cards: {
+        Row: { message_id: string; conversation_id: string; webhook_id: string | null; source: string; payload: Json; created_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       call_history_hidden: {
         Row: { user_id: string; call_id: string; hidden_at: string };
         Insert: never;

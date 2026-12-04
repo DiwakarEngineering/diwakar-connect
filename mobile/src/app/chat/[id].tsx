@@ -19,6 +19,7 @@ import { AttachmentList } from "@/chat/attachments";
 import { STICKERS } from "@/chat/stickers";
 import { VoiceButton } from "@/chat/voice-button";
 import { PollCard, PollSheet, useConversationPolls } from "@/chat/polls";
+import { TableCardView, useMessageCards } from "@/chat/table-card";
 import { useMessages, useMeta, useTyping, type LocalFile, type Message } from "@/chat/use-conversation";
 import { colors } from "@/theme";
 
@@ -52,6 +53,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const [recording, setRecording] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const polls = useConversationPolls(meta.id);
+  const cards = useMessageCards(meta.id);
   const [receipts, setReceipts] = useState<Map<string, { read: string | null; delivered: string | null }>>(new Map());
   const inputRef = useRef<TextInputInstance>(null);
 
@@ -309,7 +311,10 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
                   reactions={api.reactions.get(item.id) ?? []}
                   attachments={api.attachments.get(item.id) ?? []}
                   receipt={receiptFor(item)}
+                  appName={item.sender_id ? undefined : cards.byMessage.get(item.id)?.source}
                   poll={(() => {
+                    const tc = cards.byMessage.get(item.id);
+                    if (tc) return <TableCardView card={tc.payload} source={tc.source} />;
                     const pl = polls.byMessage.get(item.id);
                     return pl ? <PollCard poll={pl} me={userId} isAdmin={isAdmin} people={people} onChanged={() => void polls.reload()} /> : undefined;
                   })()}
@@ -491,6 +496,7 @@ function Bubble({
   attachments,
   receipt,
   poll,
+  appName,
   onLongPress,
   onReact,
   onRetry,
@@ -507,6 +513,7 @@ function Bubble({
   attachments: ReturnType<typeof useMessages>["attachments"] extends Map<string, infer A> ? A : never;
   receipt: "sent" | "delivered" | "read" | null;
   poll?: ReactNode;
+  appName?: string;
   onLongPress: () => void;
   onReact: (emoji: string) => void;
   onRetry: () => void;
@@ -523,7 +530,7 @@ function Bubble({
     );
   }
   const own = m.sender_id === me;
-  const name = sender?.display_name ?? (m.sender_id ? "Former employee" : "Diwakar Connect");
+  const name = sender?.display_name ?? (m.sender_id ? "Former employee" : (appName ?? "Diwakar Connect"));
   const grouped_r = new Map<string, number>();
   let mine = new Set<string>();
   for (const r of reactions) {
@@ -536,7 +543,7 @@ function Bubble({
   return (
     <View style={[st.msgRow, own ? { justifyContent: "flex-end" } : null, { marginTop: grouped ? 2 : 10 }]}>
       {!own ? <View style={{ width: 32 }}>{!grouped ? <Avatar name={name} path={sender?.avatar_path} userId={m.sender_id ?? undefined} profileCard size="sm" /> : null}</View> : null}
-      <View style={{ maxWidth: "78%", alignItems: own ? "flex-end" : "flex-start" }}>
+      <View style={{ maxWidth: pollCard ? "88%" : "78%", alignItems: own ? "flex-end" : "flex-start" }}>
         {!own && showSender && !grouped ? <Text style={st.sender}>{name}</Text> : null}
         <Pressable
           onLongPress={onLongPress}

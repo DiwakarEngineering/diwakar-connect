@@ -1,0 +1,45 @@
+import { NextResponse } from "next/server";
+import { ApiError, enforceRateLimit, handler, parseJson, requireServiceClient } from "@/lib/api";
+import { isUuid } from "@/lib/ids";
+import { webhookPostSchema } from "@/lib/validation";
+import { logger } from "@/lib/logger";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Incoming webhook: another company app (e.g. Diwakar Suite's daily Team
+ * Performance) posts a message, optionally with a table card, into a team
+ * channel.
+ *
+ *   POST /api/hooks/<id>
+ *   Authorization: Bearer <secret>
+ *   { "text": "...", "card": { "type": "table", "title": "...", "columns": [...], "rows": [[...]] } }
+ *
+ * The secret is checked in the database (only its hash is stored).
+ */
+export const POST = handler("hooks.post", async (request: Request, ctx: { params: Promise<{ id: string }> }) => {
+  const { id } = await ctx.params;
+  const denied = new ApiError("forbidden", "Unknown webhook or wrong secret.");
+  if (!isUuid(id)) throw denied;
+  const auth = request.headers.get("authorization") ?? "";
+  const secret = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : (request.headers.get("x-webhook-secret") ?? "").trim();
+  if (!secret || secret.length > 200) throw denied;
+  enforceRateLimit(`hook:${id}`, 30, 10 * 60_000);
+
+  const input = await parseJson(request, webhookPostSchema, 512 * 1024);
+  const admin = requireServiceClient();
+  const { data, error } = await admin.rpc("post_incoming_webhook", {
+    p_webhook_id: id,
+    p_secret: secret,
+    p_body: input.text ?? "",
+    p_card: input.card ?? null,
+  });
+  if (error) {
+    if (error.code === "42501") throw denied;
+    if (error.code === "22023") throw new ApiError("invalid_request", error.message);
+    logger.error("hooks.post_failed", { webhook: id, code: error.code ?? "unknown" });
+    throw new ApiError("server_error", "Couldn't post the message. Please try again.");
+  }
+  logger.info("hooks.posted", { webhook: id, card: !!input.card });
+  return NextResponse.json({ ok: true, messageId: data });
+});

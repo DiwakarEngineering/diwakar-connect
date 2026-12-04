@@ -431,6 +431,19 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      message_cards: {
+        Row: {
+          message_id: string;
+          conversation_id: string;
+          webhook_id: string | null;
+          source: string;
+          payload: Json;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       call_history_hidden: {
         Row: { user_id: string; call_id: string; hidden_at: string };
         Insert: never;
@@ -567,6 +580,14 @@ export type Database = {
         Returns: undefined;
       };
       cancel_meeting: { Args: { p_meeting_id: string }; Returns: undefined };
+      can_manage_webhooks: { Args: { p_conversation_id: string }; Returns: boolean };
+      create_incoming_webhook: { Args: { p_conversation_id: string; p_name: string }; Returns: { webhook_id: string; secret: string }[] };
+      list_incoming_webhooks: {
+        Args: { p_conversation_id: string };
+        Returns: { id: string; name: string; created_by: string | null; created_at: string; last_used_at: string | null; post_count: number; revoked_at: string | null }[];
+      };
+      revoke_incoming_webhook: { Args: { p_webhook_id: string }; Returns: undefined };
+      post_incoming_webhook: { Args: { p_webhook_id: string; p_secret: string; p_body: string; p_card?: Json | null }; Returns: string };
       delete_call_history: { Args: { p_call_ids: string[] }; Returns: number };
       clear_call_history: { Args: never; Returns: number };
       create_poll: {
