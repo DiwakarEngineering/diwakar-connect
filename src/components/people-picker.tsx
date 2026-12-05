@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import clsx from "clsx";
 import { Check, Search, X } from "lucide-react";
 import type { RpcRow } from "@/lib/database.types";
@@ -30,6 +30,7 @@ export function PeoplePicker({ selected, onChange, excludeIds = [], restrictToId
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const excludeKey = excludeIds.join(",");
   const restrictKey = restrictToIds?.join(",") ?? null;
 
@@ -59,7 +60,12 @@ export function PeoplePicker({ selected, onChange, excludeIds = [], restrictToId
 
   function toggle(p: Entry) {
     if (selectedIds.has(p.id)) onChange(selected.filter((s) => s.id !== p.id));
-    else if (selected.length < max) onChange([...selected, { id: p.id, display_name: p.display_name, avatar_path: p.avatar_path }]);
+    else if (selected.length < max) {
+      onChange([...selected, { id: p.id, display_name: p.display_name, avatar_path: p.avatar_path }]);
+      // Ready for the next name: clear the search and type straight away (Backspace edits the search, nothing else).
+      setQuery("");
+    }
+    inputRef.current?.focus();
   }
 
   return (
@@ -88,8 +94,10 @@ export function PeoplePicker({ selected, onChange, excludeIds = [], restrictToId
         </label>
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
         <input
+          ref={inputRef}
           id={inputId}
           type="search"
+          autoComplete="off"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search by name, title or department"

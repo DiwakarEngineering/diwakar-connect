@@ -50,6 +50,12 @@ export function Dialog({ open, onClose, title, description, children, footer, si
       ref={ref}
       aria-labelledby={titleId}
       aria-describedby={description ? descId : undefined}
+      onKeyDown={(event) => {
+        // Backspace outside a text field must never leave the page (some browsers and
+        // extensions treat it as "go back", which closed this window mid-task).
+        const t = event.target as HTMLElement;
+        if (event.key === "Backspace" && !(t.isContentEditable || t.closest("input, textarea, select, [contenteditable='true']"))) event.preventDefault();
+      }}
       onClick={(event) => {
         // Clicking the backdrop (the dialog element itself) closes it.
         if (event.target === ref.current && !busy) onClose();
