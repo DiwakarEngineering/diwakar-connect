@@ -180,7 +180,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
     if (canDelete) {
       actions.push({ type: "separator" });
       actions.push({
-        label: isOwn ? "Delete" : "Delete (moderate)",
+        label: isOwn || message.sender_id === null ? "Delete" : "Delete (moderate)",
         icon: <Trash2 className="h-4 w-4" />,
         danger: true,
         onSelect: () => props.onDelete(message),

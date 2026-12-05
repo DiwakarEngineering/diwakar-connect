@@ -587,6 +587,7 @@ export type Database = {
         Returns: { id: string; name: string; created_by: string | null; created_at: string; last_used_at: string | null; post_count: number; revoked_at: string | null }[];
       };
       revoke_incoming_webhook: { Args: { p_webhook_id: string }; Returns: undefined };
+      delete_app_message: { Args: { p_message_id: string }; Returns: undefined };
       post_incoming_webhook: { Args: { p_webhook_id: string; p_secret: string; p_body: string; p_card?: Json | null }; Returns: string };
       delete_call_history: { Args: { p_call_ids: string[] }; Returns: number };
       clear_call_history: { Args: never; Returns: number };

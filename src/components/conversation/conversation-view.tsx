@@ -179,7 +179,7 @@ function ReadyConversation({
     (m: Message, attachments: Attachment[]) => {
       if (m.deleted_at) return null;
       const tc = cards.byMessage.get(m.id);
-      if (tc) return <TableCardView card={tc.payload} source={tc.source} />;
+      if (tc) return <TableCardView card={tc.payload} source={tc.source} intro={m.body} />;
       const poll = polls.byMessage.get(m.id);
       if (poll) return <PollCard poll={poll} me={me} isAdmin={isAdmin} people={people} onChanged={() => void polls.reload()} />;
       const a = approvals.byMessage.get(m.id);
@@ -206,6 +206,18 @@ function ReadyConversation({
 
   // --- Permissions (mirrors database rules; the database is authoritative) ---
   const settings = session.settings;
+  // Team owners can delete posts made by other apps (e.g. the Diwakar Suite report) in their channels.
+  const [canManageApps, setCanManageApps] = useState(false);
+  useEffect(() => {
+    if (meta.kind !== "channel") return;
+    let live = true;
+    void supabase
+      .rpc("can_manage_webhooks", { p_conversation_id: meta.id })
+      .then(({ data }) => live && setCanManageApps(!!data));
+    return () => {
+      live = false;
+    };
+  }, [meta.id, meta.kind, supabase]);
   const permissions = useMemo<MessagePermissions>(
     () => ({
       canEdit: (m) =>
@@ -222,10 +234,10 @@ function ReadyConversation({
         !m.deleted_at &&
         !m.pending &&
         !m.failed &&
-        ((m.sender_id === me && (settings.allow_message_delete || isAdmin)) || (m.sender_id !== me && isAdmin)),
+        ((m.sender_id === me && (settings.allow_message_delete || isAdmin)) || (m.sender_id !== me && isAdmin) || (m.sender_id === null && canManageApps)),
       canReact: meta.canPost,
     }),
-    [isAdmin, me, meta.canPost, settings.allow_message_delete, settings.message_edit_window_minutes],
+    [canManageApps, isAdmin, me, meta.canPost, settings.allow_message_delete, settings.message_edit_window_minutes],
   );
 
   const mentionCandidates = useMemo(
@@ -538,7 +550,9 @@ function ReadyConversation({
         busy={deleting}
         title="Delete message?"
         description={
-          pendingDelete && pendingDelete.sender_id !== me
+          pendingDelete && pendingDelete.sender_id === null
+            ? "This removes the app post for everyone in the channel. The action is recorded in the audit log."
+            : pendingDelete && pendingDelete.sender_id !== me
             ? "This removes the message for everyone. The action is recorded in the audit log."
             : "This removes the message and its files for everyone."
         }

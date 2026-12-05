@@ -54,6 +54,16 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const [pollOpen, setPollOpen] = useState(false);
   const polls = useConversationPolls(meta.id);
   const cards = useMessageCards(meta.id);
+  // Team owners can delete posts made by other apps (e.g. the Diwakar Suite report) in their channels.
+  const [canManageApps, setCanManageApps] = useState(false);
+  useEffect(() => {
+    if (meta.kind !== "channel") return;
+    let live = true;
+    void supabase.rpc("can_manage_webhooks", { p_conversation_id: meta.id }).then(({ data }) => live && setCanManageApps(!!data));
+    return () => {
+      live = false;
+    };
+  }, [meta.id, meta.kind]);
   const [receipts, setReceipts] = useState<Map<string, { read: string | null; delivered: string | null }>>(new Map());
   const inputRef = useRef<TextInputInstance>(null);
 
@@ -208,15 +218,16 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
       );
     if (own && m.body && meta.canPost && (editWindow === null || now - new Date(m.created_at).getTime() < editWindow * 60_000))
       list.push({ label: "Edit", icon: <Pencil size={20} color={colors.ink600} />, onPress: () => { setEditing(m); setText(m.body); inputRef.current?.focus(); } });
-    if ((own && (settings?.allow_message_delete ?? true)) || isAdmin)
+    const appPost = m.sender_id === null && m.kind === "user";
+    if ((own && (settings?.allow_message_delete ?? true)) || isAdmin || (appPost && canManageApps))
       list.push({
-        label: own ? "Delete" : "Delete (moderate)",
+        label: own || appPost ? "Delete" : "Delete (moderate)",
         danger: true,
         icon: <Trash2 size={20} color={colors.danger600} />,
         onPress: () =>
-          Alert.alert("Delete message?", own ? "This removes the message and its files for everyone." : "This removes the message for everyone and is recorded in the audit log.", [
+          Alert.alert("Delete message?", own ? "This removes the message and its files for everyone." : appPost ? "This removes the app post for everyone in the channel. The action is recorded in the audit log." : "This removes the message for everyone and is recorded in the audit log.", [
             { text: "Cancel", style: "cancel" },
-            { text: "Delete", style: "destructive", onPress: () => void api.remove(m.id).catch((e: Error) => Alert.alert("Couldn't delete", e.message)) },
+            { text: "Delete", style: "destructive", onPress: () => void api.remove(m.id, appPost).catch((e: Error) => Alert.alert("Couldn't delete", e.message)) },
           ]),
       });
     return list;
@@ -314,7 +325,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
                   appName={item.sender_id ? undefined : cards.byMessage.get(item.id)?.source}
                   poll={(() => {
                     const tc = cards.byMessage.get(item.id);
-                    if (tc) return <TableCardView card={tc.payload} source={tc.source} />;
+                    if (tc) return <TableCardView card={tc.payload} source={tc.source} intro={item.body} />;
                     const pl = polls.byMessage.get(item.id);
                     return pl ? <PollCard poll={pl} me={userId} isAdmin={isAdmin} people={people} onChanged={() => void polls.reload()} /> : undefined;
                   })()}

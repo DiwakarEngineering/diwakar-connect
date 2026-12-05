@@ -470,10 +470,10 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
         ...s,
         messages: new Map(s.messages).set(id, { ...prev, body: "", deleted_at: new Date().toISOString() }),
       }));
-      const { error: deleteError } = await supabase
-        .from("messages")
-        .update({ deleted_at: new Date().toISOString() })
-        .eq("id", id);
+      // Posts made by other apps (no sender) are deleted by team owners and admins through an RPC.
+      const { error: deleteError } = prev.sender_id === null
+        ? await supabase.rpc("delete_app_message", { p_message_id: id })
+        : await supabase.from("messages").update({ deleted_at: new Date().toISOString() }).eq("id", id);
       if (deleteError) {
         setStore((s) => ({ ...s, messages: new Map(s.messages).set(id, prev) }));
         throw new Error(friendlyError(deleteError, "Couldn't delete the message."));

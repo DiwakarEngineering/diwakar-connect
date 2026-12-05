@@ -477,6 +477,8 @@ export type Database = {
     Views: { [_ in never]: never };
     Functions: {
       delete_call_history: { Args: { p_call_ids: string[] }; Returns: number };
+      can_manage_webhooks: { Args: { p_conversation_id: string }; Returns: boolean };
+      delete_app_message: { Args: { p_message_id: string }; Returns: undefined };
       clear_call_history: { Args: never; Returns: number };
       create_poll: {
         Args: { p_message_id: string; p_question: string; p_options: string[]; p_allow_multiple?: boolean; p_anonymous?: boolean; p_closes_at?: string | null };

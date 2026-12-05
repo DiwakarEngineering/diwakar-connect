@@ -562,6 +562,18 @@ async function main() {
     const list = await as(manager, ({ q }) => q("select name, post_count from public.list_incoming_webhooks($1)", [general]));
     assert(list.length === 1 && list[0].post_count === 1, "list wrong");
     await expectError(as(alice, ({ q }) => q("select * from public.list_incoming_webhooks($1)", [general])), /Only team owners/);
+    // App posts: a member can't delete them (directly or via the RPC); the team owner can.
+    await expectError(as(alice, ({ q }) => q("select public.delete_app_message($1)", [msgId])), /Only team owners/);
+    await as(alice, ({ q }) => q("update public.messages set deleted_at = now() where id = $1", [msgId])).catch(() => null);
+    const still = await rows("select deleted_at from public.messages where id = $1", [msgId]);
+    assert(still[0].deleted_at === null, "member deleted an app post");
+    const own = await as(alice, ({ one }) => one("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, 'mine') returning id", [general, alice]));
+    await expectError(as(manager, ({ q }) => q("select public.delete_app_message($1)", [own.id])), /Only posts made by other apps/);
+    await as(manager, ({ q }) => q("select public.delete_app_message($1)", [msgId]));
+    const gone = await rows("select deleted_at, deleted_by, body from public.messages where id = $1", [msgId]);
+    assert(gone[0].deleted_at !== null && gone[0].deleted_by === manager && gone[0].body === "", "owner couldn't delete the app post");
+    const cardLeft = await rows("select 1 from public.message_cards where message_id = $1", [msgId]);
+    assert(cardLeft.length === 0, "card kept after delete");
     // Revoked: posting stops.
     await as(manager, ({ q }) => q("select public.revoke_incoming_webhook($1)", [hook.webhook_id]));
     await expectError(service(({ q }) => q("select public.post_incoming_webhook($1, $2, 'hi')", [hook.webhook_id, hook.secret])), /wrong secret/);
