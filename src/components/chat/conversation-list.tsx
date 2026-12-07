@@ -393,9 +393,11 @@ function ConversationRow({
         : "No messages yet"
       : row.last_message_kind === "system"
         ? `${row.last_sender_id ? (sender ?? "Someone") + " " : ""}${row.last_message_preview}`
-        : row.kind !== "direct" || row.last_sender_id === me
-          ? `${sender ?? "Someone"}: ${row.last_message_preview}`
-          : row.last_message_preview;
+        : !row.last_sender_id
+          ? row.last_message_preview // posted by another app (e.g. Diwakar Suite): no sender to name
+          : row.kind !== "direct" || row.last_sender_id === me
+            ? `${sender ?? "Someone"}: ${row.last_message_preview}`
+            : row.last_message_preview;
   const unread = row.unread_count > 0;
 
   return (
@@ -422,8 +424,8 @@ function ConversationRow({
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline justify-between gap-2">
             <span className={clsx("flex min-w-0 items-center gap-1 text-sm", unread ? "font-semibold text-ink-900" : "font-medium text-ink-800")}>
-              <span className="truncate">{row.title}</span>
-              {row.kind === "channel" && row.team_name ? <span className="shrink-0 truncate text-xs font-normal text-ink-400">· {row.team_name}</span> : null}
+              <span className="max-w-full shrink-0 truncate">{row.title}</span>
+              {row.kind === "channel" && row.team_name && row.team_name !== row.title ? <span className="min-w-0 truncate text-xs font-normal text-ink-400">· {row.team_name}</span> : null}
             </span>
             <time className={clsx("shrink-0 text-[11px]", unread ? "font-semibold text-brand-700" : "text-ink-400")} dateTime={row.last_message_at}>
               {listTime(row.last_message_at)}

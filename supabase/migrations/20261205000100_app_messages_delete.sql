@@ -43,3 +43,6 @@ $$;
 
 revoke execute on function public.delete_app_message(uuid) from public, anon;
 grant execute on function public.delete_app_message(uuid) to authenticated;
+
+-- Let the API see the new function straight away.
+notify pgrst, 'reload schema';

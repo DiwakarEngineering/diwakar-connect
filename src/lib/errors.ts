@@ -18,6 +18,9 @@ export function friendlyError(error: unknown, fallback = "Something went wrong. 
   if (/failed to fetch|networkerror|load failed/i.test(message)) {
     return "Can't reach the server. Check your connection and try again.";
   }
+  if (e?.code === "PGRST202" || /could not find the function/i.test(message)) {
+    return "This needs the latest database update. Ask your administrator to apply it.";
+  }
   if (/JWT expired|invalid jwt|refresh token/i.test(message)) {
     return "Your session has expired. Please sign in again.";
   }

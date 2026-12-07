@@ -261,9 +261,11 @@ function ChatRow({ row, me, people, onLongPress }: { row: Row; me: string; peopl
         : "No messages yet"
       : row.last_message_kind === "system"
         ? `${row.last_sender_id ? `${sender ?? "Someone"} ` : ""}${row.last_message_preview}`
-        : row.kind !== "direct" || row.last_sender_id === me
-          ? `${sender ?? "Someone"}: ${row.last_message_preview}`
-          : row.last_message_preview;
+        : !row.last_sender_id
+          ? row.last_message_preview // posted by another app (e.g. Diwakar Suite): no sender to name
+          : row.kind !== "direct" || row.last_sender_id === me
+            ? `${sender ?? "Someone"}: ${row.last_message_preview}`
+            : row.last_message_preview;
   const unread = row.unread_count > 0;
   return (
     <Pressable
@@ -284,7 +286,7 @@ function ChatRow({ row, me, people, onLongPress }: { row: Row; me: string; peopl
         <View style={st.line}>
           <Text style={[st.title, unread && { fontWeight: "700" }]} numberOfLines={1}>
             {row.title}
-            {row.kind === "channel" && row.team_name ? <Text style={st.team}>{`  ·  ${row.team_name}`}</Text> : null}
+            {row.kind === "channel" && row.team_name && row.team_name !== row.title ? <Text style={st.team}>{`  ·  ${row.team_name}`}</Text> : null}
           </Text>
           <Text style={[st.time, unread && { color: colors.brand700, fontWeight: "700" }]}>{listTime(row.last_message_at)}</Text>
         </View>
