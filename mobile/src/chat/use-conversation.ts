@@ -230,7 +230,7 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
   }, [add, conversationId, loadLatest]);
 
   const send = useCallback(
-    async (input: SendInput) => {
+    async (input: SendInput): Promise<string> => {
       const id = newId();
       const optimistic: Message = {
         id,
@@ -281,6 +281,7 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
           setAttachments((m) => new Map(m).set(id, rows ?? []));
         }
         setMessages((m) => (m.has(id) ? new Map(m).set(id, { ...m.get(id)!, pending: false }) : m));
+        return id;
       } catch (err) {
         if (uploaded.length) void supabase.storage.from("attachments").remove(uploaded.map((u) => u.path));
         failed.current.set(id, input);

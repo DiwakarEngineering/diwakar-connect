@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { router, useFocusEffect } from "expo-router";
 import Constants from "expo-constants";
 import * as WebBrowser from "expo-web-browser";
-import { AtSign, Bell, Check, CornerUpLeft, ExternalLink, LogOut, Phone, ShieldCheck, Users, UserX } from "lucide-react-native";
+import { AtSign, Bell, Check, ChevronRight, CircleCheck, CornerUpLeft, ExternalLink, LogOut, Phone, ShieldCheck, Users, UserX } from "lucide-react-native";
 import type { Enums, Tables } from "@/lib/database.types";
 import { relativeTime } from "@/lib/format";
 import { config } from "@/lib/config";
@@ -23,6 +23,7 @@ export default function Me() {
   const [status, setStatus] = useState(profile.status_message ?? "");
   const [saving, setSaving] = useState(false);
   const [notes, setNotes] = useState<Tables<"notifications">[]>([]);
+  const [waiting, setWaiting] = useState<number | null>(null);
 
   const loadNotes = useCallback(async () => {
     const { data } = await supabase.from("notifications").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(30);
@@ -31,6 +32,8 @@ export default function Me() {
   useFocusEffect(
     useCallback(() => {
       void loadNotes();
+      // Approvals waiting for me (null before the approvals database update is applied).
+      void supabase.rpc("list_my_approvals", { p_scope: "waiting", p_limit: 200 }).then(({ data, error }) => setWaiting(error ? null : (data ?? []).length));
     }, [loadNotes]),
   );
 
@@ -75,6 +78,24 @@ export default function Me() {
           Role: {role[0]!.toUpperCase() + role.slice(1)}. Change your name and photo on the website under Settings.
         </Text>
       </View>
+
+      {waiting !== null ? (
+        <Pressable accessibilityRole="button" onPress={() => router.push("/approvals")} style={[st.card, st.approvals]}>
+          <View style={st.approvalsIcon}>
+            <CircleCheck size={20} color={colors.white} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={st.heading}>Approvals</Text>
+            <Text style={st.sub}>{waiting ? `${waiting} waiting for you` : "Requests, bills and documents"}</Text>
+          </View>
+          {waiting ? (
+            <View style={st.approvalsBadge}>
+              <Text style={st.approvalsBadgeText}>{waiting}</Text>
+            </View>
+          ) : null}
+          <ChevronRight size={20} color={colors.ink400} />
+        </Pressable>
+      ) : null}
 
       <View style={st.card}>
         <Text style={st.heading}>Availability</Text>
@@ -169,6 +190,10 @@ export default function Me() {
 
 const st = StyleSheet.create({
   card: { backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 8 },
+  approvals: { flexDirection: "row", alignItems: "center", gap: 12 },
+  approvalsIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.brand600, alignItems: "center", justifyContent: "center" },
+  approvalsBadge: { minWidth: 24, height: 24, borderRadius: 12, paddingHorizontal: 7, backgroundColor: colors.brand600, alignItems: "center", justifyContent: "center" },
+  approvalsBadgeText: { color: colors.white, fontSize: 12, fontWeight: "800" },
   name: { fontSize: 19, fontWeight: "700", color: colors.ink900 },
   sub: { fontSize: 13, color: colors.ink500 },
   hint: { fontSize: 12, color: colors.ink500, marginTop: 6 },

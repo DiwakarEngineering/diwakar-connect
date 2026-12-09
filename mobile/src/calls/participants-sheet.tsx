@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { Participant } from "livekit-client";
-import { Hand, Mic, MicOff, MonitorUp, UserCheck, UserMinus, UserX, Video, VideoOff, X } from "lucide-react-native";
+import { Hand, Mic, MicOff, MonitorUp, UserCheck, UserMinus, UserPlus, UserX, Video, VideoOff, X } from "lucide-react-native";
 import type { Tables } from "@/lib/database.types";
 import { friendlyError, supabase } from "@/lib/supabase";
 import type { Person } from "@/providers/people";
@@ -111,6 +111,7 @@ export function ParticipantsSheet({
   onMuteAll,
   onRemove,
   onDecide,
+  onAdd,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -125,6 +126,8 @@ export function ParticipantsSheet({
   onMuteAll: () => void;
   onRemove: (identity: string) => void;
   onDecide: (entry: LobbyEntry, admit: boolean) => void;
+  /** Add people to the call (absent for guests). */
+  onAdd?: () => void;
 }) {
   const nameOf = (p: Participant) => (p.identity === me ? "You" : (people.get(p.identity)?.display_name ?? (p.name || "Guest")));
   const inCall = new Set(participants.map((p) => p.identity));
@@ -147,6 +150,14 @@ export function ParticipantsSheet({
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+          {onAdd ? (
+            <Pressable accessibilityRole="button" onPress={onAdd} style={st.add}>
+              <View style={st.addIcon}>
+                <UserPlus size={18} color={colors.white} />
+              </View>
+              <Text style={st.addText}>Add people</Text>
+            </Pressable>
+          ) : null}
           {canModerate && waiting.length ? (
             <View style={st.section}>
               <Text style={st.sectionTitle}>Waiting in the lobby ({waiting.length})</Text>
@@ -238,6 +249,9 @@ const st = StyleSheet.create({
   head: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
   title: { flex: 1, fontSize: 18, fontWeight: "700", color: colors.ink900 },
   muteAll: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, height: 34, borderRadius: 17, borderWidth: 1, borderColor: colors.line },
+  add: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4 },
+  addIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.brand600, alignItems: "center", justifyContent: "center" },
+  addText: { fontSize: 16, fontWeight: "700", color: colors.brand700 },
   muteAllText: { fontSize: 13, fontWeight: "600", color: colors.ink800 },
   close: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   section: { paddingHorizontal: 16, paddingTop: 14 },

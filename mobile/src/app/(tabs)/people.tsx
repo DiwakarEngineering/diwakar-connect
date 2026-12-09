@@ -83,7 +83,6 @@ function PersonRow({ p, me }: { p: Entry; me: string }) {
         </Text>
         <Text style={[st.status, { color: presence.online ? presence.color : colors.ink400 }]} numberOfLines={1}>
           {presence.label}
-          {p.status_message ? ` · ${p.status_message}` : ""}
         </Text>
       </View>
       <MessageSquare size={20} color={colors.brand600} />

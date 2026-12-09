@@ -20,6 +20,7 @@ import {
   RefreshCcw,
   SmilePlus,
   SwitchCamera,
+  UserPlus,
   Users,
   Video,
   VideoOff,
@@ -27,7 +28,7 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react-native";
-import { siteApi } from "@/lib/supabase";
+import { friendlyError, siteApi, supabase } from "@/lib/supabase";
 import { signedUrl } from "@/lib/storage";
 import { useSession } from "@/providers/session";
 import { usePeopleById } from "@/providers/people";
@@ -37,6 +38,7 @@ import { ActionSheet } from "@/components/action-sheet";
 import { colors } from "@/theme";
 import { ParticipantsSheet, handRaised, useMeetingLobby, useRings, type LobbyEntry } from "./participants-sheet";
 import { Whiteboard } from "./whiteboard";
+import { AddPeopleSheet } from "./add-people-sheet";
 
 type TokenResponse = { token: string; serverUrl: string; call: { id: string; conversationId: string; media: "audio" | "video"; startedAt: string; startedBy?: string | null } };
 type Phase = { kind: "connecting" } | { kind: "connected" } | { kind: "reconnecting" } | { kind: "ended"; message: string } | { kind: "error"; message: string };
@@ -108,6 +110,13 @@ export function CallView({ conversationId, media, title }: { conversationId: str
   const [reactOpen, setReactOpen] = useState(false);
   const [floating, setFloating] = useState<Floating[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [conv, setConv] = useState<{ kind: string; otherUserId: string | null } | null>(null);
+  // Two people: the other person fills the screen and I'm small in the corner; tap the corner (or double-tap) to swap.
+  const [swapped, setSwapped] = useState(false);
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  const lastTap = useRef(0);
   const bump = useCallback(() => setVersion((v) => v + 1), []);
   const roomRef = useRef<Room | null>(null);
   const leaving = useRef(false);
@@ -253,6 +262,59 @@ export function CallView({ conversationId, media, title }: { conversationId: str
     };
   }, [addReaction, bump, conversationId, media, showNotice]);
 
+  // What kind of conversation this call is in (adding people to a 1:1 call makes it a group call).
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const { data: c } = await supabase.from("conversations").select("kind").eq("id", conversationId).maybeSingle();
+      if (!c || !live) return;
+      let otherUserId: string | null = null;
+      if (c.kind === "direct") {
+        const { data: m } = await supabase.from("conversation_members").select("user_id").eq("conversation_id", conversationId);
+        otherUserId = (m ?? []).map((x) => x.user_id).find((x) => x !== userId) ?? null;
+      }
+      if (live) setConv({ kind: c.kind, otherUserId });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [conversationId, userId]);
+
+  async function addPeople(ids: string[]) {
+    if (!call || ids.length === 0) return;
+    setAdding(true);
+    try {
+      if (conv?.kind === "direct") {
+        // Same as the website: move everyone to a group chat with the people added (reuse one with exactly them).
+        const others = Array.from(new Set([conv.otherUserId, ...ids].filter((x): x is string => !!x && x !== userId)));
+        const found = await supabase.rpc("find_group_conversation", { p_member_ids: others });
+        let groupId = !found.error && found.data ? found.data : null;
+        if (!groupId) {
+          const created = await supabase.rpc("create_group_conversation", { p_member_ids: others, p_title: null });
+          if (created.error || !created.data) throw new Error(friendlyError(created.error, "Couldn't create the group chat."));
+          groupId = created.data;
+        }
+        const target = groupId;
+        await roomRef.current?.localParticipant
+          .publishData(new TextEncoder().encode(JSON.stringify({ conversationId: target, media: call.media })), { reliable: true, topic: "move" })
+          .catch(() => undefined);
+        setAddOpen(false);
+        // Give the others a moment to receive the message, then move too.
+        setTimeout(() => router.replace({ pathname: "/call/[conversationId]", params: { conversationId: target, media: call.media } }), 400);
+      } else {
+        const res = await siteApi<{ invited: number; skipped: number }>("/api/calls/invite", { callId: call.id, userIds: ids });
+        setAddOpen(false);
+        showNotice(
+          `${res.invited === 1 ? "1 person is" : `${res.invited} people are`} being rung.${res.skipped ? ` ${res.skipped} couldn't be added because they don't have access here.` : ""}`,
+        );
+      }
+    } catch (e) {
+      Alert.alert("Couldn't add people", (e as Error).message);
+    } finally {
+      setAdding(false);
+    }
+  }
+
   async function selectOutput(loud: boolean) {
     try {
       if (Platform.OS === "ios") await AudioSession.selectAudioOutput(loud ? "force_speaker" : "default");
@@ -372,6 +434,7 @@ export function CallView({ conversationId, media, title }: { conversationId: str
     nameRef.current = nameOf;
   }, [nameOf]);
 
+  const inCallIds = useMemo(() => new Set([userId, ...roster.split(",").filter(Boolean)]), [roster, userId]);
   const speakers = new Set((room?.activeSpeakers ?? []).map((p) => p.identity));
   const organizerId = lobby.organizerId ?? call?.startedBy ?? null;
   const canModerate = !!call && (call.startedBy === userId || role === "owner" || role === "admin" || lobby.canManage);
@@ -432,6 +495,16 @@ export function CallView({ conversationId, media, title }: { conversationId: str
         </View>
       </View>
     );
+  };
+
+  const duo = !stage && participants.length === 2 && !!room;
+  const swap = () => setSwapped((v) => !v);
+  const doubleTap = () => {
+    const now = Date.now();
+    if (now - lastTap.current < 320) {
+      lastTap.current = 0;
+      swap();
+    } else lastTap.current = now;
   };
 
   const cols = participants.length <= 1 ? 1 : participants.length <= 4 ? 2 : 3;
@@ -512,6 +585,27 @@ export function CallView({ conversationId, media, title }: { conversationId: str
             {participants.map((p) => renderTile(p, 104, 132, true))}
           </ScrollView>
         </View>
+      ) : duo ? (
+        <View style={{ flex: 1 }} onLayout={(e) => setArea({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
+          {area.height > 0
+            ? (() => {
+                const local = room!.localParticipant;
+                const remote = participants.find((p) => !p.isLocal)!;
+                const big = swapped ? local : remote;
+                const small = swapped ? remote : local;
+                return (
+                  <>
+                    <Pressable accessibilityRole="button" accessibilityHint="Double-tap to swap the big and small video" onPress={doubleTap} style={StyleSheet.absoluteFill}>
+                      {renderTile(big, area.width - 12, area.height - 12, false)}
+                    </Pressable>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Swap videos" onPress={swap} style={st.pip}>
+                      {renderTile(small, 108, 150, true)}
+                    </Pressable>
+                  </>
+                );
+              })()
+            : null}
+        </View>
       ) : (
         <FlatList
           data={participants}
@@ -584,6 +678,7 @@ export function CallView({ conversationId, media, title }: { conversationId: str
           speaker
             ? { label: "Use earpiece", icon: <Ear size={20} color={colors.ink700} />, onPress: () => void selectOutput(false) }
             : { label: "Use speaker", icon: <Volume2 size={20} color={colors.ink700} />, onPress: () => void selectOutput(true) },
+          ...(conv && call ? [{ label: "Add people", icon: <UserPlus size={20} color={colors.ink700} />, onPress: () => setTimeout(() => setAddOpen(true), 350) }] : []),
           { label: `Participants (${participants.length})`, icon: <Users size={20} color={colors.ink700} />, onPress: () => setTimeout(() => setPeopleOpen(true), 350) },
           { label: "Meeting chat", icon: <MessageSquare size={20} color={colors.ink700} />, onPress: () => router.push({ pathname: "/chat/[id]", params: { id: conversationId } }) },
         ]}
@@ -603,7 +698,17 @@ export function CallView({ conversationId, media, title }: { conversationId: str
         onMuteAll={() => void moderate("mute_all")}
         onRemove={(id) => void moderate("remove", id)}
         onDecide={(entry: LobbyEntry, admit: boolean) => void lobby.decide(entry, admit)}
+        onAdd={
+          conv && call
+            ? () => {
+                setPeopleOpen(false);
+                setTimeout(() => setAddOpen(true), 350);
+              }
+            : undefined
+        }
       />
+
+      <AddPeopleSheet visible={addOpen} onClose={() => setAddOpen(false)} exclude={inCallIds} direct={conv?.kind === "direct"} busy={adding} onConfirm={(ids) => void addPeople(ids)} />
     </SafeAreaView>
   );
 }
@@ -650,6 +755,7 @@ const st = StyleSheet.create({
   label: { position: "absolute", left: 8, bottom: 8, right: 8, flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", backgroundColor: "rgba(0,0,0,0.5)", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
   labelText: { color: colors.white, fontSize: 13, fontWeight: "600", flexShrink: 1 },
   floating: { position: "absolute", left: 14, bottom: 110, gap: 6 },
+  pip: { position: "absolute", top: 10, right: 10, borderRadius: 18, elevation: 6, shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
   bubble: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 18, paddingHorizontal: 10, paddingVertical: 4, maxWidth: 220 },
   bubbleEmoji: { fontSize: 22 },
   bubbleName: { color: colors.white, fontSize: 12, fontWeight: "600", flexShrink: 1 },

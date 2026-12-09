@@ -290,6 +290,47 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      approval_requests: {
+        Row: {
+          id: string;
+          conversation_id: string;
+          message_id: string | null;
+          requester_id: string | null;
+          kind: "general" | "bill" | "document";
+          title: string;
+          details: string | null;
+          amount: number | null;
+          tax_amount: number | null;
+          currency: string;
+          vendor: string | null;
+          bill_number: string | null;
+          bill_date: string | null;
+          project: string | null;
+          category: string | null;
+          due_at: string | null;
+          needs_approval: boolean;
+          status: "pending" | "approved" | "rejected" | "changes_requested" | "cancelled" | "shared";
+          decided_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        // Written only through create_approval_request / decide_approval / cancel_approval.
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      approval_approvers: {
+        Row: {
+          request_id: string;
+          user_id: string;
+          decision: "pending" | "approved" | "rejected" | "changes_requested";
+          note: string | null;
+          decided_at: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       message_cards: {
         Row: { message_id: string; conversation_id: string; webhook_id: string | null; source: string; payload: Json; created_at: string };
         Insert: never;
@@ -591,6 +632,51 @@ export type Database = {
       };
       pin_message: { Args: { p_message_id: string; p_pinned: boolean }; Returns: undefined };
       mark_conversations_delivered: { Args: never; Returns: undefined };
+      create_approval_request: {
+        Args: {
+          p_message_id: string;
+          p_kind: "general" | "bill" | "document";
+          p_title: string;
+          p_approver_ids?: string[];
+          p_details?: string | null;
+          p_amount?: number | null;
+          p_tax_amount?: number | null;
+          p_vendor?: string | null;
+          p_bill_number?: string | null;
+          p_bill_date?: string | null;
+          p_project?: string | null;
+          p_category?: string | null;
+          p_due_at?: string | null;
+        };
+        Returns: string;
+      };
+      decide_approval: { Args: { p_request_id: string; p_decision: "approved" | "rejected" | "changes_requested"; p_note?: string | null }; Returns: string };
+      cancel_approval: { Args: { p_request_id: string }; Returns: undefined };
+      list_my_approvals: {
+        Args: { p_scope?: "waiting" | "sent" | "bills" | "all"; p_limit?: number };
+        Returns: {
+          id: string;
+          conversation_id: string;
+          message_id: string | null;
+          requester_id: string | null;
+          kind: "general" | "bill" | "document";
+          title: string;
+          details: string | null;
+          amount: number | null;
+          tax_amount: number | null;
+          vendor: string | null;
+          bill_number: string | null;
+          bill_date: string | null;
+          project: string | null;
+          category: string | null;
+          due_at: string | null;
+          status: "pending" | "approved" | "rejected" | "changes_requested" | "cancelled" | "shared";
+          created_at: string;
+          decided_at: string | null;
+          my_decision: "pending" | "approved" | "rejected" | "changes_requested" | null;
+          approver_ids: string[];
+        }[];
+      };
       find_group_conversation: { Args: { p_member_ids: string[] }; Returns: string | null };
       get_message_receipts: {
         Args: { p_conversation_id: string };

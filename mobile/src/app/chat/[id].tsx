@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { AlertCircle, BarChart3, Camera, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
+import { AlertCircle, BarChart3, Camera, CircleCheck, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
 import { dayLabel, messageTime } from "@/lib/format";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
@@ -20,6 +20,7 @@ import { STICKERS } from "@/chat/stickers";
 import { VoiceButton } from "@/chat/voice-button";
 import { PollCard, PollSheet, useConversationPolls } from "@/chat/polls";
 import { TableCardView, useMessageCards } from "@/chat/table-card";
+import { ApprovalCard, ApprovalSheet, useConversationApprovals, type ApprovalKind } from "@/chat/approvals";
 import { useMessages, useMeta, useTyping, type LocalFile, type Message } from "@/chat/use-conversation";
 import { colors } from "@/theme";
 
@@ -54,6 +55,8 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const [pollOpen, setPollOpen] = useState(false);
   const polls = useConversationPolls(meta.id);
   const cards = useMessageCards(meta.id);
+  const approvals = useConversationApprovals(meta.id);
+  const [creating, setCreating] = useState<ApprovalKind | null>(null);
   // Team owners can delete posts made by other apps (e.g. the Diwakar Suite report) in their channels.
   const [canManageApps, setCanManageApps] = useState(false);
   useEffect(() => {
@@ -89,7 +92,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
             .slice(0, 3)
             .join(", ") ||
           "Group chat";
-  const subtitle = meta.kind === "direct" ? (other?.status_message ? `${presence.label} · ${other.status_message}` : presence.label) : meta.kind === "group" ? `${meta.memberIds.length} members` : (meta.teamName ?? "");
+  const subtitle = meta.kind === "direct" ? presence.label : meta.kind === "group" ? `${meta.memberIds.length} members` : (meta.teamName ?? "");
 
   // Read state: mark read whenever new messages arrive while this screen is open.
   const newest = api.ordered[0]?.id;
@@ -119,6 +122,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   }, [loadReceipts, newest]);
 
   const others = meta.memberIds.filter((x) => x !== userId);
+  const approverChoices = others.map((x) => people.get(x)).filter((p): p is Person => !!p && p.employment_status === "active");
   const receiptFor = (m: Message): "sent" | "delivered" | "read" | null => {
     if (meta.kind === "channel" || m.sender_id !== userId || m.pending || m.failed || m.kind !== "user") return null;
     if (others.length === 0) return "read";
@@ -326,6 +330,8 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
                   poll={(() => {
                     const tc = cards.byMessage.get(item.id);
                     if (tc) return <TableCardView card={tc.payload} source={tc.source} intro={item.body} />;
+                    const ap = approvals.byMessage.get(item.id);
+                    if (ap) return <ApprovalCard approval={ap} me={userId} people={people} attachments={api.attachments.get(item.id) ?? []} onChanged={() => void approvals.reload()} />;
                     const pl = polls.byMessage.get(item.id);
                     return pl ? <PollCard poll={pl} me={userId} isAdmin={isAdmin} people={people} onChanged={() => void polls.reload()} /> : undefined;
                   })()}
@@ -448,6 +454,13 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           { label: "Take a photo", icon: <Camera size={20} color={colors.ink600} />, onPress: () => void pickImages(true) },
           { label: "Document", icon: <Paperclip size={20} color={colors.ink600} />, onPress: () => void pickDocuments() },
           ...(polls.available ? [{ label: "Poll", icon: <BarChart3 size={20} color={colors.ink600} />, onPress: () => setPollOpen(true) }] : []),
+          ...(approvals.available
+            ? [
+                { label: "Request approval", icon: <CircleCheck size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("general"), 350) },
+                { label: "Share a bill", icon: <IndianRupee size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("bill"), 350) },
+                { label: "Share a document for sign-off", icon: <FileText size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("document"), 350) },
+              ]
+            : []),
         ]}
       />
       <ActionSheet
@@ -476,6 +489,15 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
             ))}
           </View>
         }
+      />
+      <ApprovalSheet
+        visible={creating !== null}
+        onClose={() => setCreating(null)}
+        initialKind={creating ?? "general"}
+        members={approverChoices}
+        maxBytes={maxBytes}
+        send={api.send}
+        onCreated={() => void approvals.reload()}
       />
       <PollSheet visible={pollOpen} onClose={() => setPollOpen(false)} conversationId={meta.id} me={userId} onCreated={() => void polls.reload()} />
     </KeyboardAvoidingView>
