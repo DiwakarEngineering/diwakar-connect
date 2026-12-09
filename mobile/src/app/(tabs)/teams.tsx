@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import * as Clipboard from "expo-clipboard";
-import { Bell, BellOff, Eye, EyeOff, Hash, Link, Lock, Pin, PinOff, Users } from "lucide-react-native";
+import { Bell, BellOff, Eye, EyeOff, Hash, Info, Link, Lock, Pin, PinOff, Settings, Users } from "lucide-react-native";
 import type { RpcRow } from "@/lib/database.types";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useActivity } from "@/providers/activity";
@@ -21,6 +21,7 @@ export default function Teams() {
   const [refreshing, setRefreshing] = useState(false);
   const [menu, setMenu] = useState<Channel | null>(null);
   const [showHidden, setShowHidden] = useState(false);
+  const [manageable, setManageable] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     const { data, error: e } = await supabase.rpc("list_my_channels");
@@ -35,6 +36,11 @@ export default function Teams() {
       prefs = withHidden.error ? ((await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned").in("conversation_id", ids)).data ?? []) : (withHidden.data ?? []);
     }
     const byId = new Map(prefs.map((p) => [p.conversation_id, p]));
+    // Teams I own or administer get "Manage channel" (same as the website).
+    const teamIds = Array.from(new Set(list.map((c) => c.team_id)));
+    void Promise.all(teamIds.map(async (t) => [t, !!(await supabase.rpc("can_manage_team", { p_team: t })).data] as const)).then((checks) =>
+      setManageable(new Set(checks.filter(([, ok]) => ok).map(([t]) => t))),
+    );
     setRows(list.map((c) => ({ ...c, is_muted: byId.get(c.conversation_id)?.is_muted ?? false, is_pinned: byId.get(c.conversation_id)?.is_pinned ?? false, hidden: !!byId.get(c.conversation_id)?.hidden_at })));
   }, []);
 
@@ -65,9 +71,14 @@ export default function Teams() {
           ? { label: "Show", icon: <Eye size={20} color={colors.ink600} />, onPress: () => void setHidden(c, false) }
           : { label: "Hide", icon: <EyeOff size={20} color={colors.ink600} />, onPress: () => void setHidden(c, true) },
       );
+    list.push(
+      manageable.has(c.team_id)
+        ? { label: "Manage channel", icon: <Settings size={20} color={colors.ink600} />, onPress: () => router.push({ pathname: "/manage-channel/[id]", params: { id: c.channel_id } }) }
+        : { label: "Channel info", icon: <Info size={20} color={colors.ink600} />, onPress: () => router.push({ pathname: "/manage-channel/[id]", params: { id: c.channel_id } }) },
+    );
     if (config.siteUrl)
       list.push({
-        label: "Copy link to channel",
+        label: "Get link to channel",
         icon: <Link size={20} color={colors.ink600} />,
         onPress: () => void Clipboard.setStringAsync(`${config.siteUrl}/teams/${c.team_id}/${c.channel_id}`).then(() => Alert.alert("Link copied")),
       });

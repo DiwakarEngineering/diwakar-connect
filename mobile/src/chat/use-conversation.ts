@@ -37,6 +37,7 @@ export type Meta = {
   canPost: boolean;
   clearedAt: string | null;
   channelName: string | null;
+  channelId: string | null;
   teamName: string | null;
 };
 
@@ -82,6 +83,7 @@ export function useMeta(conversationId: string, me: string) {
       canPost: !!canPost,
       clearedAt: (st as { cleared_at?: string | null } | null)?.cleared_at ?? null,
       channelName,
+      channelId: c.kind === "channel" ? (c.channel_id ?? null) : null,
       teamName,
     });
   }, [conversationId, me]);

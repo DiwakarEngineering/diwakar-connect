@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { AlertCircle, BarChart3, Camera, CircleCheck, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Plus, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
+import { AlertCircle, BarChart3, Camera, CircleCheck, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Plus, Pin, PinOff, SendHorizontal, Settings, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
 import { dayLabel, messageTime } from "@/lib/format";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
@@ -40,6 +40,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const { userId, isAdmin, settings } = useSession();
   const { refresh: refreshBadges } = useActivity();
   const insets = useSafeAreaInsets();
+  const { width: screenW } = useWindowDimensions();
   const keyboard = useKeyboardInset(insets.bottom);
   const api = useMessages(meta.id, userId, meta.clearedAt);
   const { typingIds, notifyTyping, notifyStopped } = useTyping(meta.id, userId);
@@ -244,6 +245,9 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
     return names.length === 1 ? `${names[0]} is typing...` : names.length === 2 ? `${names[0]} and ${names[1]} are typing...` : "Several people are typing...";
   })();
 
+  // The header title doesn't get squeezed by the call buttons on its own (Android), so cap its width:
+  // screen minus the back arrow and, for chats, the two call buttons.
+  const titleMax = screenW - 72 - (meta.kind === "channel" ? 60 : 104);
   const callTo = (media: "audio" | "video") => router.push({ pathname: "/call/[conversationId]", params: { conversationId: meta.id, media } });
   const canSend = (text.trim().length > 0 || files.length > 0) && !recording;
 
@@ -259,7 +263,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
       <Stack.Screen
         options={{
           headerTitle: () => (
-            <View style={st.headerTitle}>
+            <View style={[st.headerTitle, { maxWidth: titleMax }]}>
               {meta.kind === "direct" ? (
                 <Avatar name={title} path={other?.avatar_path} userId={other?.id} availability={other?.availability} showPresence profileCard size="sm" />
               ) : (
@@ -272,7 +276,13 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
             </View>
           ),
           headerRight: () =>
-            meta.kind === "channel" ? null : (
+            meta.kind === "channel" ? (
+              meta.channelId ? (
+                <IconButton label="Channel settings" onPress={() => router.push({ pathname: "/manage-channel/[id]", params: { id: meta.channelId! } })}>
+                  <Settings size={21} color={colors.ink600} />
+                </IconButton>
+              ) : null
+            ) : (
               <View style={{ flexDirection: "row" }}>
                 <IconButton label="Start audio call" onPress={() => callTo("audio")} disabled={!meta.canPost}>
                   <Phone size={21} color={colors.brand600} />
