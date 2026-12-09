@@ -2,7 +2,7 @@
   "expo": {
     "name": "Diwakar Connect",
     "slug": "diwakar-connect",
-    "version": "1.4.0",
+    "version": "1.4.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "diwakarconnect",
@@ -24,7 +24,7 @@
     },
     "android": {
       "package": "com.diwakarsolar.connect",
-      "versionCode": 14,
+      "versionCode": 15,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -37,7 +37,10 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.BLUETOOTH_CONNECT",
         "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.WAKE_LOCK"
+        "android.permission.WAKE_LOCK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "android.permission.POST_NOTIFICATIONS"
       ],
       "predictiveBackGestureEnabled": false,
       "blockedPermissions": [
@@ -99,11 +102,13 @@
         "@livekit/react-native-expo-plugin",
         {
           "android": {
-            "audioType": "communication"
+            "audioType": "communication",
+            "enableScreenShareService": true
           }
         }
       ],
       "@config-plugins/react-native-webrtc",
+      "./plugins/with-autofill-highlight",
       [
         "expo-build-properties",
         {

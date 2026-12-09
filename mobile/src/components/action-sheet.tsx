@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors } from "@/theme";
 
-export type SheetAction = { label: string; icon?: ReactNode; danger?: boolean; onPress: () => void };
+export type SheetAction = { label: string; hint?: string; icon?: ReactNode; danger?: boolean; onPress: () => void };
 
 /** Bottom sheet of actions (long-press menus). */
 export function ActionSheet({ visible, title, actions, header, onClose }: { visible: boolean; title?: string; actions: SheetAction[]; header?: ReactNode; onClose: () => void }) {
@@ -27,6 +27,7 @@ export function ActionSheet({ visible, title, actions, header, onClose }: { visi
           >
             {a.icon}
             <Text style={[st.label, a.danger && { color: colors.danger600 }]}>{a.label}</Text>
+            {a.hint ? <Text style={st.hint} numberOfLines={1}>{a.hint}</Text> : null}
           </Pressable>
         ))}
       </View>
@@ -41,4 +42,5 @@ const st = StyleSheet.create({
   title: { fontSize: 13, fontWeight: "600", color: colors.ink500, paddingHorizontal: 16, paddingBottom: 6 },
   row: { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 12 },
   label: { fontSize: 16, color: colors.ink900 },
+  hint: { flex: 1, textAlign: "right", fontSize: 13, color: colors.ink400 },
 });

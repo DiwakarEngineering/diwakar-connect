@@ -11,6 +11,8 @@ import { ConnectionQuality, DisconnectReason, LocalVideoTrack, Room, RoomEvent, 
 import {
   Ear,
   FileText,
+  MonitorStop,
+  MonitorUp,
   Hand,
   MessageSquare,
   Mic,
@@ -395,6 +397,27 @@ export function CallView({ conversationId, media, title }: { conversationId: str
     }
   }
 
+  async function toggleScreen() {
+    const room = roomRef.current;
+    if (!room) return;
+    const on = room.localParticipant.isScreenShareEnabled;
+    if (!on) {
+      const other = Array.from(room.remoteParticipants.values()).find((p) => p.isScreenShareEnabled || !!readShare(p));
+      if (other) {
+        showNotice(`${nameOf(other.identity)} is presenting. Ask them to stop first.`);
+        return;
+      }
+    }
+    try {
+      await room.localParticipant.setScreenShareEnabled(!on, { audio: false });
+    } catch (e) {
+      // Cancelling Android's "Start recording or casting?" prompt lands here; that's not an error.
+      const msg = e instanceof Error ? e.message : "";
+      if (!/denied|cancel|permission|abort/i.test(msg)) Alert.alert("Couldn't share your screen", msg || "Try again.");
+    }
+    bump();
+  }
+
   async function leave() {
     leaving.current = true;
     const room = roomRef.current;
@@ -439,6 +462,7 @@ export function CallView({ conversationId, media, title }: { conversationId: str
   const organizerId = lobby.organizerId ?? call?.startedBy ?? null;
   const canModerate = !!call && (call.startedBy === userId || role === "owner" || role === "admin" || lobby.canManage);
   const myHand = !!room && handRaised(room.localParticipant);
+  const sharing = !!room?.localParticipant.isScreenShareEnabled;
   const hands = participants.filter(handRaised).length;
 
   // What's on the stage (same priority as the website): a screen share, then slides, then a whiteboard.
@@ -664,6 +688,14 @@ export function CallView({ conversationId, media, title }: { conversationId: str
           <RefreshCcw size={14} color={colors.white} />
           <Text style={st.bannerText}>Network interrupted. Reconnecting automatically...</Text>
         </View>
+      ) : sharing ? (
+        <View style={st.banner} accessibilityLiveRegion="polite">
+          <MonitorUp size={14} color={colors.white} />
+          <Text style={st.bannerText}>You&apos;re sharing your screen</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Stop sharing screen" onPress={() => void toggleScreen()} style={st.bannerStop} hitSlop={6}>
+            <Text style={st.bannerStopText}>Stop</Text>
+          </Pressable>
+        </View>
       ) : notice ? (
         <View style={st.banner} accessibilityLiveRegion="polite">
           <Text style={st.bannerText}>{notice}</Text>
@@ -678,6 +710,13 @@ export function CallView({ conversationId, media, title }: { conversationId: str
           speaker
             ? { label: "Use earpiece", icon: <Ear size={20} color={colors.ink700} />, onPress: () => void selectOutput(false) }
             : { label: "Use speaker", icon: <Volume2 size={20} color={colors.ink700} />, onPress: () => void selectOutput(true) },
+          ...(Platform.OS === "android"
+            ? [
+                sharing
+                  ? { label: "Stop sharing screen", icon: <MonitorStop size={20} color={colors.danger600} />, danger: true, onPress: () => void toggleScreen() }
+                  : { label: "Share screen", icon: <MonitorUp size={20} color={colors.ink700} />, onPress: () => setTimeout(() => void toggleScreen(), 350) },
+              ]
+            : []),
           ...(conv && call ? [{ label: "Add people", icon: <UserPlus size={20} color={colors.ink700} />, onPress: () => setTimeout(() => setAddOpen(true), 350) }] : []),
           { label: `Participants (${participants.length})`, icon: <Users size={20} color={colors.ink700} />, onPress: () => setTimeout(() => setPeopleOpen(true), 350) },
           { label: "Meeting chat", icon: <MessageSquare size={20} color={colors.ink700} />, onPress: () => router.push({ pathname: "/chat/[id]", params: { id: conversationId } }) },
@@ -765,6 +804,8 @@ const st = StyleSheet.create({
   control: { width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(255,255,255,0.14)", alignItems: "center", justifyContent: "center" },
   banner: { position: "absolute", top: 64, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.brand600, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8, maxWidth: "92%" },
   bannerText: { color: colors.white, fontSize: 13, fontWeight: "600", flexShrink: 1 },
+  bannerStop: { backgroundColor: colors.white, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, marginLeft: 4 },
+  bannerStopText: { color: colors.brand700, fontSize: 12, fontWeight: "700" },
   endTitle: { color: colors.white, fontSize: 22, fontWeight: "700" },
   endText: { color: colors.ink300, fontSize: 15, textAlign: "center" },
   endButton: { backgroundColor: colors.brand600, borderRadius: 12, paddingHorizontal: 20, height: 46, justifyContent: "center" },

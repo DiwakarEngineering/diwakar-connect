@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { AlertCircle, BarChart3, Camera, CircleCheck, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
+import { AlertCircle, BarChart3, Camera, CircleCheck, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Plus, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
 import { dayLabel, messageTime } from "@/lib/format";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
@@ -50,6 +50,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const [menu, setMenu] = useState<{ m: Message; at: number; actions: SheetAction[] } | null>(null);
   const menuFor = menu?.m ?? null;
   const [attachOpen, setAttachOpen] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
   const [stickersOpen, setStickersOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
@@ -297,7 +298,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           onEndReachedThreshold={0.4}
           contentContainerStyle={{ paddingVertical: 10 }}
           ListEmptyComponent={
-            <View style={{ transform: [{ scaleY: -1 }] }}>
+            <View style={{ transform: Platform.OS === "android" ? [{ scale: -1 }] : [{ scaleY: -1 }] }}>
               <EmptyState title={meta.kind === "channel" ? `Welcome to #${title}` : "Say hello"} description={meta.kind === "direct" ? `This is the start of your conversation with ${title}.` : "Nothing here yet."} />
             </View>
           }
@@ -380,6 +381,11 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           <View style={st.inputRow}>
             {recording ? null : (
               <>
+                {approvals.available || polls.available ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Approvals, bills and polls" onPress={() => setPlusOpen(true)} style={st.plus}>
+                    <Plus size={20} color={colors.brand600} />
+                  </Pressable>
+                ) : null}
                 <IconButton label="Add attachment" onPress={() => setAttachOpen(true)}>
                   <Paperclip size={22} color={colors.ink500} />
                 </IconButton>
@@ -453,14 +459,20 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           { label: "Photo or video", icon: <ImageIcon size={20} color={colors.ink600} />, onPress: () => void pickImages(false) },
           { label: "Take a photo", icon: <Camera size={20} color={colors.ink600} />, onPress: () => void pickImages(true) },
           { label: "Document", icon: <Paperclip size={20} color={colors.ink600} />, onPress: () => void pickDocuments() },
-          ...(polls.available ? [{ label: "Poll", icon: <BarChart3 size={20} color={colors.ink600} />, onPress: () => setPollOpen(true) }] : []),
+        ]}
+      />
+      <ActionSheet
+        visible={plusOpen}
+        onClose={() => setPlusOpen(false)}
+        actions={[
           ...(approvals.available
             ? [
-                { label: "Request approval", icon: <CircleCheck size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("general"), 350) },
-                { label: "Share a bill", icon: <IndianRupee size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("bill"), 350) },
-                { label: "Share a document for sign-off", icon: <FileText size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("document"), 350) },
+                { label: "Request approval", hint: "Approve / reject", icon: <CircleCheck size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("general"), 350) },
+                { label: "Share a bill", hint: "Amount, GST, photo", icon: <IndianRupee size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("bill"), 350) },
+                { label: "Share a document", hint: "Optional sign-off", icon: <FileText size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setCreating("document"), 350) },
               ]
             : []),
+          ...(polls.available ? [{ label: "Create a poll", hint: "Vote, live results", icon: <BarChart3 size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setPollOpen(true), 350) }] : []),
         ]}
       />
       <ActionSheet
@@ -698,6 +710,7 @@ const st = StyleSheet.create({
   inputWrap: { flex: 1, flexDirection: "row", alignItems: "flex-end", minHeight: 42, borderRadius: 21, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingLeft: 14, paddingRight: 4 },
   input: { flex: 1, maxHeight: 120, fontSize: 16, color: colors.ink900, paddingTop: Platform.OS === "ios" ? 11 : 8, paddingBottom: Platform.OS === "ios" ? 11 : 8 },
   send: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.brand600, alignItems: "center", justifyContent: "center" },
+  plus: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.brand50, alignItems: "center", justifyContent: "center", marginBottom: 3 },
   readOnly: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12, alignItems: "center" },
   readOnlyText: { fontSize: 13, color: colors.ink500 },
   quickRow: { flexDirection: "row", justifyContent: "space-around", paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line, marginBottom: 4 },
