@@ -469,6 +469,14 @@ export default function SettingsPage() {
         <AvailabilitySection />
         <NotificationsSection />
         <SecuritySection />
+        <p className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-xs text-ink-500">
+          <a href="/privacy" target="_blank" rel="noreferrer" className="hover:text-brand-700">
+            Privacy policy
+          </a>
+          <a href="/delete-account" target="_blank" rel="noreferrer" className="hover:text-brand-700">
+            Delete my account
+          </a>
+        </p>
       </div>
     </div>
   );

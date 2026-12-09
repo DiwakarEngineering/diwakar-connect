@@ -68,6 +68,14 @@ export function AuthFrame({
           <h1 className="text-2xl font-semibold text-ink-900">{title}</h1>
           {subtitle ? <p className="mt-1.5 text-sm text-ink-500">{subtitle}</p> : null}
           <div className="mt-8">{children}</div>
+          <p className="mt-10 flex gap-4 text-xs text-ink-500">
+            <a href="/privacy" className="hover:text-brand-700">
+              Privacy policy
+            </a>
+            <a href="/delete-account" className="hover:text-brand-700">
+              Delete account
+            </a>
+          </p>
         </div>
       </main>
     </div>

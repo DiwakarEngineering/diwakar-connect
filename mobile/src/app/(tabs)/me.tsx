@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { router, useFocusEffect } from "expo-router";
 import Constants from "expo-constants";
 import * as WebBrowser from "expo-web-browser";
-import { AtSign, Bell, Check, CornerUpLeft, ExternalLink, LogOut, Phone, Users } from "lucide-react-native";
+import { AtSign, Bell, Check, CornerUpLeft, ExternalLink, LogOut, Phone, ShieldCheck, Users, UserX } from "lucide-react-native";
 import type { Enums, Tables } from "@/lib/database.types";
 import { relativeTime } from "@/lib/format";
 import { config } from "@/lib/config";
@@ -141,6 +141,14 @@ export default function Me() {
         <Pressable accessibilityRole="link" onPress={() => void WebBrowser.openBrowserAsync(`${config.siteUrl}/settings`)} style={st.option}>
           <ExternalLink size={18} color={colors.ink600} />
           <Text style={st.optionText}>Profile, password and notification settings</Text>
+        </Pressable>
+        <Pressable accessibilityRole="link" onPress={() => void WebBrowser.openBrowserAsync(`${config.siteUrl}/privacy`)} style={st.option}>
+          <ShieldCheck size={18} color={colors.ink600} />
+          <Text style={st.optionText}>Privacy policy</Text>
+        </Pressable>
+        <Pressable accessibilityRole="link" onPress={() => void WebBrowser.openBrowserAsync(`${config.siteUrl}/delete-account`)} style={st.option}>
+          <UserX size={18} color={colors.ink600} />
+          <Text style={st.optionText}>Delete my account</Text>
         </Pressable>
         <Button
           title="Sign out"
