@@ -1,0 +1,64 @@
+# Deploys Diwakar Connect to the Cloudflare account that holds diwakarsolar.com
+# (the same account as Diwakar Suite), for https://connect.diwakarsolar.com.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   token from the "Edit Cloudflare Workers" template
+#   CLOUDFLARE_ACCOUNT_ID  that account's ID
+# Without them the job stops at the first step and nothing is deployed.
+#
+# Runtime variables and secrets (Supabase service key, LiveKit) are set in the
+# Cloudflare dashboard on the worker; "keep_vars" in wrangler.jsonc keeps them.
+name: Deploy to connect.diwakarsolar.com
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-diwakarsolar
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Public values (the same ones the mobile app ships with).
+      NEXT_PUBLIC_SUPABASE_URL: https://vnirohyvgppeikjgjiot.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_rVUIKjRe1lFAMC6T0CFBuw_egUqBew1
+      NEXT_PUBLIC_SITE_URL: https://connect.diwakarsolar.com
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Check the Cloudflare secrets are set
+        id: check
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; skipping the deploy."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ready == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        if: steps.check.outputs.ready == 'true'
+        run: npm ci
+
+      - name: Build (OpenNext for Cloudflare)
+        if: steps.check.outputs.ready == 'true'
+        run: npx opennextjs-cloudflare build
+
+      - name: Deploy
+        if: steps.check.outputs.ready == 'true'
+        run: npx wrangler deploy
