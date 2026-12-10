@@ -719,7 +719,6 @@ export function CallView({ conversationId, media, title }: { conversationId: str
             : []),
           ...(conv && call ? [{ label: "Add people", icon: <UserPlus size={20} color={colors.ink700} />, onPress: () => setTimeout(() => setAddOpen(true), 350) }] : []),
           { label: `Participants (${participants.length})`, icon: <Users size={20} color={colors.ink700} />, onPress: () => setTimeout(() => setPeopleOpen(true), 350) },
-          { label: "Meeting chat", icon: <MessageSquare size={20} color={colors.ink700} />, onPress: () => router.push({ pathname: "/chat/[id]", params: { id: conversationId } }) },
         ]}
       />
 

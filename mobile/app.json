@@ -2,7 +2,7 @@
   "expo": {
     "name": "Diwakar Connect",
     "slug": "diwakar-connect",
-    "version": "1.4.2",
+    "version": "1.4.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "diwakarconnect",
@@ -24,7 +24,7 @@
     },
     "android": {
       "package": "com.diwakarsolar.connect",
-      "versionCode": 16,
+      "versionCode": 17,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
