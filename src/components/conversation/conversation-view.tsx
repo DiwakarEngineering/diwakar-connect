@@ -36,6 +36,9 @@ import { PollCard } from "@/components/polls/poll-card";
 import { PollDialog } from "@/components/polls/poll-dialog";
 import { useMessageCards } from "@/components/cards/message-cards";
 import { TableCardView } from "@/components/cards/table-card";
+import { useChannelForms, type ChannelForm } from "@/components/forms/use-channel-forms";
+import { AppFormDialog } from "@/components/forms/app-form-dialog";
+import { FormsBar } from "@/components/forms/forms-bar";
 
 type Panel =
   | { type: "thread"; rootId: string }
@@ -173,6 +176,9 @@ function ReadyConversation({
   const cards = useMessageCards(meta.id);
   const appNameFor = useCallback((m: Message) => cards.byMessage.get(m.id)?.source, [cards]);
   const [pollOpen, setPollOpen] = useState(false);
+  // Channel forms (e.g. the Diwakar Suite daily generation form): the bar above the messages and the "+" menu.
+  const channelForms = useChannelForms(meta.id, meta.kind === "channel");
+  const [fillingForm, setFillingForm] = useState<ChannelForm | null>(null);
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
   const approverChoices = useMemo(() => otherMemberIds.map((id) => people.get(id)).filter((p): p is NonNullable<typeof p> => !!p && p.employment_status === "active"), [otherMemberIds, people]);
   const cardFor = useCallback(
@@ -420,6 +426,7 @@ function ReadyConversation({
           }}
           onClearHistory={() => setClearOpen(true)}
         />
+        {meta.canPost ? <FormsBar forms={channelForms.forms} onOpen={setFillingForm} /> : null}
         <MessageList
           api={api}
           people={people}
@@ -460,7 +467,10 @@ function ReadyConversation({
           onStopTyping={notifyStopped}
           onCreate={meta.canPost && approvals.available ? setCreating : undefined}
           onCreatePoll={meta.canPost && polls.available ? () => setPollOpen(true) : undefined}
+          forms={meta.canPost ? channelForms.forms : undefined}
+          onOpenForm={(id) => setFillingForm(channelForms.forms.find((f) => f.id === id) ?? null)}
         />
+        <AppFormDialog form={fillingForm} onClose={() => setFillingForm(null)} />
         <ApprovalDialog
           open={creating !== null}
           onClose={() => setCreating(null)}

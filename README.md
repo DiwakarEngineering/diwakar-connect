@@ -31,6 +31,7 @@ Built with **Next.js 15 (App Router) + TypeScript + Tailwind CSS**, **Supabase**
 | **Chat** | Searchable list of chats and team channels, All / Unread / Chats / Channels filters, Mentions, Favorites, unread counts, pin, mute and favourite, presence. New-chat page with a "To:" search over people, group chats, channels and departments that reuses existing chats instead of duplicating them. |
 | **Conversation** | Realtime messages, cursor pagination, replies + thread panel, @mentions, emoji reactions, edit/delete own messages (per policy), admin moderation, attachments (private bucket, signed URLs) with drag-and-drop and browser previews, shared-files panel, voice messages, stickers, forward, pinned messages, in-conversation search, typing indicator, sent / delivered / read receipts (direct & group), member list, group rename/add/remove/leave. Optimistic sends with retry/discard on failure. |
 | **Teams** | Browse & join public teams, private teams, create team (if policy allows), General channel auto-created, standard & private channels, channel members, owner/member roles, archive/restore, delete (admin). |
+| **Company apps** | Incoming webhooks: other apps (e.g. Diwakar Suite) post messages and table cards into a channel; a card sent with a `key` is updated in place. Channel forms: members fill another app's form from the channel (website and phone app); the app saves and calculates, and its result is posted as the member's message. Contract: [docs/CHANNEL-FORMS.md](docs/CHANNEL-FORMS.md). |
 | **Calls** | LiveKit audio/video from any chat or channel; lobby with camera preview and device selection; mute, camera, screen share, speaker selection, participant roster, invite, leave, end-for-everyone; reconnecting/ended/permission-denied states; call history. Clear "setup needed" state when LiveKit isn't configured. Nothing is recorded. |
 | **People** | Directory with search, department filter, server-side pagination, presence, and contact fields governed by directory settings. |
 | **Notifications** | Mentions, replies, team invitations and calls; realtime toasts (calls get "Join"); per-category preferences; optional desktop alerts (permission-based, while the app is open). |
@@ -247,6 +248,7 @@ Flow: the browser calls `POST /api/calls/token` → the server checks the caller
 | `LIVEKIT_URL` | server only | for calls | e.g. `wss://your-project.livekit.cloud` |
 | `LIVEKIT_API_KEY` | server only | for calls | |
 | `LIVEKIT_API_SECRET` | server only | for calls | |
+| `APP_FORMS_ALLOWED_HOSTS` | server only | no | Comma-separated hosts channel forms may call (e.g. `suite.diwakarsolar.com`). Unset: any `https://` address a team owner enters. |
 | `LOG_LEVEL` | server only | no | `debug`, `info` (default), `warn`, `error`. |
 
 `.env.example` contains placeholders only.

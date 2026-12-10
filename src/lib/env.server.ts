@@ -55,3 +55,18 @@ export function getConversionConfig(): { url: string; basicAuth: string | null }
   if (!url) return null;
   return { url: url.replace(/\/+$/, ""), basicAuth: serverVar("GOTENBERG_BASIC_AUTH") ?? null };
 }
+
+/**
+ * Channel forms (optional safety net): the hosts form addresses may point at,
+ * comma-separated, e.g. "suite.diwakarsolar.com". Unset: any https address a
+ * team owner enters is allowed.
+ */
+export function getAppFormAllowedHosts(): string[] | null {
+  const raw = serverVar("APP_FORMS_ALLOWED_HOSTS");
+  if (!raw) return null;
+  const hosts = raw
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  return hosts.length ? hosts : null;
+}

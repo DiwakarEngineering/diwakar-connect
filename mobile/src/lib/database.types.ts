@@ -332,7 +332,7 @@ export type Database = {
         Relationships: [];
       };
       message_cards: {
-        Row: { message_id: string; conversation_id: string; webhook_id: string | null; source: string; payload: Json; created_at: string };
+        Row: { message_id: string; conversation_id: string; webhook_id: string | null; source: string; payload: Json; card_key: string | null; created_at: string };
         Insert: never;
         Update: never;
         Relationships: [];
@@ -521,6 +521,10 @@ export type Database = {
       can_manage_webhooks: { Args: { p_conversation_id: string }; Returns: boolean };
       delete_app_message: { Args: { p_message_id: string }; Returns: undefined };
       clear_call_history: { Args: never; Returns: number };
+      list_app_forms: {
+        Args: { p_conversation_id: string };
+        Returns: { id: string; name: string; description: string | null; endpoint_url: string | null; created_at: string; last_used_at: string | null; submit_count: number }[];
+      };
       create_poll: {
         Args: { p_message_id: string; p_question: string; p_options: string[]; p_allow_multiple?: boolean; p_anonymous?: boolean; p_closes_at?: string | null };
         Returns: string;

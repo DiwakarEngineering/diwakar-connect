@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { AlertCircle, BarChart3, Camera, CircleCheck, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Plus, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
+import { AlertCircle, BarChart3, Camera, CircleCheck, ClipboardList, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Plus, Pin, PinOff, SendHorizontal, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
 import { dayLabel, messageTime } from "@/lib/format";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
@@ -21,6 +21,7 @@ import { VoiceButton } from "@/chat/voice-button";
 import { PollCard, PollSheet, useConversationPolls } from "@/chat/polls";
 import { TableCardView, useMessageCards } from "@/chat/table-card";
 import { ApprovalCard, ApprovalSheet, useConversationApprovals, type ApprovalKind } from "@/chat/approvals";
+import { AppFormSheet, FormsBar, useChannelForms, type ChannelForm } from "@/chat/app-forms";
 import { useMessages, useMeta, useTyping, type LocalFile, type Message } from "@/chat/use-conversation";
 import { colors } from "@/theme";
 
@@ -57,6 +58,9 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const polls = useConversationPolls(meta.id);
   const cards = useMessageCards(meta.id);
   const approvals = useConversationApprovals(meta.id);
+  // Channel forms (e.g. the Diwakar Suite daily generation form): the bar above the messages and the "+" menu.
+  const channelForms = useChannelForms(meta.id, meta.kind === "channel");
+  const [fillingForm, setFillingForm] = useState<ChannelForm | null>(null);
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
   // Team owners can delete posts made by other apps (e.g. the Diwakar Suite report) in their channels.
   const [canManageApps, setCanManageApps] = useState(false);
@@ -285,6 +289,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
         }}
       />
 
+      {meta.canPost ? <FormsBar forms={channelForms.forms} onOpen={setFillingForm} /> : null}
       {api.status === "loading" ? (
         <Loading />
       ) : api.status === "error" ? (
@@ -381,8 +386,8 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           <View style={st.inputRow}>
             {recording ? null : (
               <>
-                {approvals.available || polls.available ? (
-                  <Pressable accessibilityRole="button" accessibilityLabel="Approvals, bills and polls" onPress={() => setPlusOpen(true)} style={st.plus}>
+                {approvals.available || polls.available || channelForms.forms.length > 0 ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Approvals, bills, polls and forms" onPress={() => setPlusOpen(true)} style={st.plus}>
                     <Plus size={20} color={colors.brand600} />
                   </Pressable>
                 ) : null}
@@ -473,6 +478,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
               ]
             : []),
           ...(polls.available ? [{ label: "Create a poll", hint: "Vote, live results", icon: <BarChart3 size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setPollOpen(true), 350) }] : []),
+          ...channelForms.forms.map((f) => ({ label: `Fill ${f.name}`, hint: f.description ?? "Form", icon: <ClipboardList size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setFillingForm(f), 350) })),
         ]}
       />
       <ActionSheet
@@ -512,6 +518,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
         onCreated={() => void approvals.reload()}
       />
       <PollSheet visible={pollOpen} onClose={() => setPollOpen(false)} conversationId={meta.id} me={userId} onCreated={() => void polls.reload()} />
+      <AppFormSheet form={fillingForm} onClose={() => setFillingForm(null)} />
     </KeyboardAvoidingView>
   );
 }

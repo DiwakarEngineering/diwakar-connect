@@ -17,6 +17,7 @@ export type ApiErrorCode =
   | "conflict"
   | "rate_limited"
   | "not_configured"
+  | "upstream_error"
   | "server_error";
 
 const STATUS: Record<ApiErrorCode, number> = {
@@ -27,6 +28,7 @@ const STATUS: Record<ApiErrorCode, number> = {
   conflict: 409,
   rate_limited: 429,
   not_configured: 503,
+  upstream_error: 502,
   server_error: 500,
 };
 

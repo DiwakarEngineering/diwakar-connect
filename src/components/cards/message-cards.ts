@@ -27,7 +27,8 @@ export function useMessageCards(conversationId: string) {
     const supabase = getSupabaseBrowserClient();
     const channel = supabase
       .channel(`cards:${conversationId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "message_cards", filter: `conversation_id=eq.${conversationId}` }, () => void load())
+      // INSERT for new cards, UPDATE when an app refreshes its card in place (e.g. the daily report).
+      .on("postgres_changes", { event: "*", schema: "public", table: "message_cards", filter: `conversation_id=eq.${conversationId}` }, () => void load())
       .subscribe();
     return () => {
       clearTimeout(first);

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { BarChart3, CircleCheck, FileText, IndianRupee, Paperclip, Plus, SendHorizontal, Smile, X, File as FileIcon } from "lucide-react";
+import { BarChart3, CircleCheck, ClipboardList, FileText, IndianRupee, Paperclip, Plus, SendHorizontal, Smile, X, File as FileIcon } from "lucide-react";
 import { Menu } from "@/components/ui/menu";
 import { Avatar } from "@/components/ui/avatar";
 import { useToast } from "@/components/ui/toast";
@@ -30,6 +30,9 @@ type Props = {
   onCreate?: (kind: "general" | "bill" | "document") => void;
   /** "Create a poll" in the same "+" menu. */
   onCreatePoll?: () => void;
+  /** The channel's forms (e.g. Diwakar Suite's daily generation form), also in the "+" menu. */
+  forms?: { id: string; name: string; description: string | null }[];
+  onOpenForm?: (formId: string) => void;
 };
 
 const ALLOWED = new Set<string>(ALLOWED_ATTACHMENT_TYPES);
@@ -48,6 +51,8 @@ export function Composer({
   autoFocus,
   onCreate,
   onCreatePoll,
+  forms,
+  onOpenForm,
 }: Props) {
   const { push } = useToast();
   const [text, setText] = useState("");
@@ -344,9 +349,9 @@ export function Composer({
                   e.target.value = "";
                 }}
               />
-              {onCreate || onCreatePoll ? (
+              {onCreate || onCreatePoll || (forms?.length && onOpenForm) ? (
                 <Menu
-                  label="Approvals, bills and documents"
+                  label="Approvals, bills, polls and forms"
                   side="top"
                   align="start"
                   triggerClassName="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100"
@@ -361,6 +366,9 @@ export function Composer({
                         ]
                       : []),
                     ...(onCreatePoll ? [{ label: "Create a poll", hint: "Vote, live results", icon: <BarChart3 className="h-4 w-4" aria-hidden="true" />, onSelect: onCreatePoll }] : []),
+                    ...(forms && onOpenForm
+                      ? forms.map((f) => ({ label: `Fill ${f.name}`, hint: f.description ?? "Form", icon: <ClipboardList className="h-4 w-4" aria-hidden="true" />, onSelect: () => onOpenForm(f.id) }))
+                      : []),
                   ]}
                 />
               ) : null}

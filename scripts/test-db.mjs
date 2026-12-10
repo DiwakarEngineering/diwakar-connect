@@ -579,6 +579,84 @@ async function main() {
     await expectError(service(({ q }) => q("select public.post_incoming_webhook($1, $2, 'hi')", [hook.webhook_id, hook.secret])), /wrong secret/);
   });
 
+  await check("incoming webhooks: a card with a key is updated in place, a deleted one is posted again", async () => {
+    const hook = await as(manager, ({ one }) => one("select webhook_id, secret from public.create_incoming_webhook($1, 'Daily report')", [general]));
+    const card = (pending) => ({ type: "table", title: "Daily generation", subtitle: "09 Dec 2026", columns: [{ header: "Site" }, { header: "kWh" }], rows: [["Bassi", pending ? "Pending" : "15680"]] });
+    const post = (c, key) =>
+      service(({ one }) => one("select public.post_incoming_webhook($1, $2, '', $3::jsonb, $4) as id", [hook.webhook_id, hook.secret, JSON.stringify(c), key])).then((r) => r.id);
+    const first = await post(card(true), "daily-2026-12-09");
+    const second = await post(card(false), "daily-2026-12-09");
+    assert(first === second, "same key posted a second message");
+    const seen = await as(alice, ({ one }) => one("select payload from public.message_cards where message_id = $1", [first]));
+    assert(seen.payload.rows[0][1] === "15680", "card not updated");
+    const msg = await rows("select edited_at from public.messages where id = $1", [first]);
+    assert(msg[0].edited_at !== null, "update not marked as edited");
+    const other = await post(card(true), "daily-2026-12-10");
+    assert(other !== first, "a different key updated the old card");
+    await expectError(service(({ q }) => q("select public.post_incoming_webhook($1, $2, 'hi', null, 'k1')", [hook.webhook_id, hook.secret])), /only used with a card/);
+    await expectError(post(card(true), "bad key!"), /key: use up to 120/);
+    await as(manager, ({ q }) => q("select public.delete_app_message($1)", [first]));
+    const again = await post(card(false), "daily-2026-12-09");
+    assert(again !== first, "a deleted post was updated instead of posting again");
+    await as(manager, ({ q }) => q("select public.revoke_incoming_webhook($1)", [hook.webhook_id]));
+  });
+
+  await check("channel forms: owners add them, members open them, the reply is posted as the member", async () => {
+    const url = "https://suite.diwakarsolar.test/api/connect/forms/daily-generation";
+    await expectError(as(alice, ({ q }) => q("select * from public.create_app_form($1, 'Daily generation', null, $2)", [general, url])), /Only team owners/);
+    await expectError(as(manager, ({ q }) => q("select * from public.create_app_form($1, 'Daily generation', null, 'http://suite.test/form')", [general])), /must start with https/);
+    const form = await as(manager, ({ one }) => one("select form_id, secret from public.create_app_form($1, 'Daily generation', 'One entry per site per day', $2)", [general, url]));
+    assert(form.secret.length >= 48, "secret too short");
+    // Nobody reads the table directly.
+    const direct = await as(manager, ({ q }) => q("select * from public.app_forms"));
+    assert(direct.length === 0, "form rows readable directly");
+    // Members see the form but not its address; owners see the address.
+    const forMember = await as(alice, ({ q }) => q("select name, description, endpoint_url from public.list_app_forms($1)", [general]));
+    assert(forMember.length === 1 && forMember[0].endpoint_url === null && forMember[0].description === "One entry per site per day", `member list wrong: ${JSON.stringify(forMember)}`);
+    const forOwner = await as(manager, ({ q }) => q("select endpoint_url from public.list_app_forms($1)", [general]));
+    assert(forOwner[0].endpoint_url === url, "owner can't see the address");
+    await expectError(as(mallory, ({ q }) => q("select * from public.list_app_forms($1)", [general])), /not found/);
+    // Only the server (service key) gets the secret, and only for a member.
+    await expectError(as(alice, ({ q }) => q("select * from public.app_form_target($1, $2)", [form.form_id, alice])), /permission denied/);
+    await expectError(service(({ q }) => q("select * from public.app_form_target($1, $2)", [form.form_id, mallory])), /Form not found/);
+    const target = await service(({ one }) => one("select * from public.app_form_target($1, $2)", [form.form_id, alice]));
+    assert(target.signing_secret === form.secret && target.endpoint_url === url && target.channel_name && target.team_name === "O&M Rajasthan", `target wrong: ${JSON.stringify(target)}`);
+    // The reply is posted as Alice, with the card; only channel members are mentioned.
+    await expectError(as(alice, ({ q }) => q("select public.post_app_form_submission($1, $2, 'x')", [form.form_id, alice])), /permission denied/);
+    await expectError(service(({ q }) => q("select public.post_app_form_submission($1, $2, 'x')", [form.form_id, mallory])), /Form not found/);
+    const card = { type: "table", title: "Bassi · 09 Dec 2026", columns: [{ header: "Inverter" }, { header: "Status" }], rows: [["INV-01", "OK"], ["INV-02", "Need to Check"]], tones: { OK: "good", "Need to Check": "bad" } };
+    const msgId = (
+      await service(({ one }) =>
+        one("select public.post_app_form_submission($1, $2, 'Bassi: 15,680 kWh, 1 inverter to check', $3::jsonb, $4) as id", [
+          form.form_id,
+          alice,
+          JSON.stringify(card),
+          ["MANAGER@diwakar.test", "mallory@diwakar.test", "alice@diwakar.test"],
+        ]),
+      )
+    ).id;
+    const msg = await as(manager, ({ one }) => one("select sender_id, body, mentions from public.messages where id = $1", [msgId]));
+    assert(msg.sender_id === alice && msg.body.startsWith("Bassi:"), `message wrong: ${JSON.stringify(msg)}`);
+    assert(msg.mentions.length === 1 && msg.mentions[0] === manager, `mentions wrong: ${JSON.stringify(msg.mentions)}`);
+    const note = await rows("select title from public.notifications where user_id = $1 and message_id = $2", [manager, msgId]);
+    assert(note.length === 1 && note[0].title.startsWith("Alice Example mentioned you"), "mentioned person not notified");
+    const seen = await as(manager, ({ one }) => one("select source, payload from public.message_cards where message_id = $1", [msgId]));
+    assert(seen.source === "Daily generation" && seen.payload.rows.length === 2, "card not attached");
+    // No text and no card: a plain note is posted. A bad card is refused.
+    const plain = (await service(({ one }) => one("select public.post_app_form_submission($1, $2, '') as id", [form.form_id, alice]))).id;
+    const plainMsg = await rows("select body from public.messages where id = $1", [plain]);
+    assert(plainMsg[0].body === "Filled the Daily generation form", `default text was ${plainMsg[0].body}`);
+    await expectError(service(({ q }) => q("select public.post_app_form_submission($1, $2, 'x', '{\"type\":\"chart\"}'::jsonb)", [form.form_id, alice])), /must be "table"/);
+    const counted = await as(manager, ({ one }) => one("select submit_count from public.list_app_forms($1)", [general]));
+    assert(counted.submit_count === 2, `submit_count was ${counted.submit_count}`);
+    // Turned off: it disappears for members and the server can't use it.
+    await expectError(as(alice, ({ q }) => q("select public.revoke_app_form($1)", [form.form_id])), /Form not found/);
+    await as(manager, ({ q }) => q("select public.revoke_app_form($1)", [form.form_id]));
+    const after = await as(alice, ({ q }) => q("select * from public.list_app_forms($1)", [general]));
+    assert(after.length === 0, "revoked form still listed");
+    await expectError(service(({ q }) => q("select * from public.app_form_target($1, $2)", [form.form_id, alice])), /Form not found/);
+  });
+
   console.log("\nAttachments and storage");
 
   await check("attachment uploads are scoped to conversation and uploader", async () => {

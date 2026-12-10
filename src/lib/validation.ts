@@ -128,5 +128,11 @@ export const tableCardSchema = z.object({
 });
 export type TableCard = z.infer<typeof tableCardSchema>;
 export const webhookPostSchema = z
-  .object({ text: z.string().trim().max(4000).optional(), card: tableCardSchema.optional() })
-  .refine((v) => !!v.text || !!v.card, "Send text or a card.");
+  .object({
+    text: z.string().trim().max(4000).optional(),
+    card: tableCardSchema.optional(),
+    /** Same key again from the same webhook: the earlier card is updated instead of posting again. */
+    key: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/, "use up to 120 letters, digits and . _ : -").optional(),
+  })
+  .refine((v) => !!v.text || !!v.card, "Send text or a card.")
+  .refine((v) => !v.key || !!v.card, "A key is only used with a card.");
