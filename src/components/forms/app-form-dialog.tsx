@@ -37,11 +37,14 @@ const WIDTH = {
 export function AppFormDialog({
   form,
   pastedText,
+  edit,
   onClose,
 }: {
   form: ChannelForm | null;
   /** A report pasted in the channel (e.g. the WhatsApp daily generation text): fills the form from it once it opens. */
   pastedText?: string | null;
+  /** Correcting an earlier entry: its post and the answers it was sent with. */
+  edit?: { messageId: string; values: FormValues } | null;
   onClose: () => void;
 }) {
   const { push } = useToast();
@@ -62,6 +65,8 @@ export function AppFormDialog({
   const pendingReport = useRef<ParsedReport | null>(null);
   const [pasteFilling, setPasteFilling] = useState(false);
   const initialPaste = useRef<string | null>(null);
+  const initialEdit = useRef<FormValues | null>(null);
+  const editing = edit ?? null;
 
   const load = useCallback(
     async (current: FormValues, base: FormDefinition | null) => {
@@ -113,10 +118,11 @@ export function AppFormDialog({
       pendingReport.current = null;
       setPasteFilling(false);
       initialPaste.current = pastedText?.trim() ? pastedText : null;
+      initialEdit.current = edit?.values ?? null;
       void load({}, null);
     }, 0);
     return () => clearTimeout(t);
-    // pastedText is read once, when the form opens.
+    // pastedText and edit are read once, when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, load]);
 
@@ -144,6 +150,20 @@ export function AppFormDialog({
     },
     [def, values, load],
   );
+
+  // Correcting an entry: put its answers back. If the site or date decides the boxes, reload for them first.
+  useEffect(() => {
+    if (!def || !initialEdit.current) return;
+    const saved = initialEdit.current;
+    initialEdit.current = null;
+    const t = setTimeout(() => {
+      const merged: FormValues = { ...values, ...saved };
+      setValues(merged);
+      const reload = def.fields.some((f) => isInput(f) && f.refresh && JSON.stringify(values[f.id] ?? "") !== JSON.stringify(merged[f.id] ?? ""));
+      if (reload) void load(merged, def);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [def, values, load]);
 
   // A report pasted in the channel: fill it in as soon as the form has opened.
   useEffect(() => {
@@ -184,8 +204,12 @@ export function AppFormDialog({
     if (Object.keys(found).length) return setMessage("Please fill the highlighted answers.");
     setBusy(true);
     try {
-      const res = await submitForm(form.id, valuesToSend(def, values));
-      push({ tone: "success", title: res.message ?? `${form.name} sent`, description: res.message ? undefined : "Posted in the channel." });
+      const res = await submitForm(form.id, valuesToSend(def, values), editing?.messageId);
+      push({
+        tone: "success",
+        title: res.message ?? (editing ? "Entry corrected" : `${form.name} sent`),
+        description: res.message ? undefined : editing ? "The post in the channel is updated." : "Posted in the channel.",
+      });
       onClose();
     } catch (e) {
       if (e instanceof FormApiError) {
@@ -203,7 +227,7 @@ export function AppFormDialog({
       onClose={onClose}
       busy={busy}
       size="lg"
-      title={def?.title ?? form?.name ?? "Form"}
+      title={(editing ? "Edit entry: " : "") + (def?.title ?? form?.name ?? "Form")}
       description={def?.description ?? form?.description ?? undefined}
       footer={
         def ? (
@@ -212,7 +236,7 @@ export function AppFormDialog({
               Cancel
             </Button>
             <Button variant="primary" loading={busy} disabled={refreshing} onClick={() => void submit()}>
-              {def.submitLabel ?? "Send"}
+              {editing ? "Save correction" : (def.submitLabel ?? "Send")}
             </Button>
           </>
         ) : (
@@ -249,6 +273,12 @@ export function AppFormDialog({
             >
               {def.notice.tone === "warn" ? <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> : <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
               <span>{def.notice.text}</span>
+            </div>
+          ) : null}
+          {editing ? (
+            <div className="flex items-start gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-800">
+              <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>You&apos;re correcting an entry already posted in the channel. Saving updates that post and the Suite&apos;s record; the change is kept with your name.</span>
             </div>
           ) : null}
           <PasteReport

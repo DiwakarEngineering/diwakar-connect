@@ -657,6 +657,58 @@ async function main() {
     await expectError(service(({ q }) => q("select * from public.app_form_target($1, $2)", [form.form_id, alice])), /Form not found/);
   });
 
+  await check("channel forms: an entry is corrected in Connect by its sender or a team owner, in place", async () => {
+    const url = "https://suite.diwakarsolar.test/api/connect/forms/daily-generation";
+    const form = await as(manager, ({ one }) => one("select form_id from public.create_app_form($1, 'Daily generation', null, $2)", [general, url]));
+    await rows("insert into public.team_members (team_id, user_id) values ($1, $2) on conflict do nothing", [team, bob]);
+    const card = (kwh, status) => JSON.stringify({ type: "table", title: "Bassi · 09 Dec 2026", columns: [{ header: "Inverter" }, { header: "kWh" }, { header: "Status" }], rows: [["INV-04", kwh, status]] });
+    const answers = (kwh) => JSON.stringify({ date: "2026-12-09", site: "bassi", inv_04: kwh });
+    const msgId = (
+      await service(({ one }) =>
+        one("select public.post_app_form_submission($1, $2, 'Bassi: INV-04 needs checking', $3::jsonb, '{}', $4::jsonb) as id", [form.form_id, alice, card("1067", "Need to Check"), answers(1067)]),
+      )
+    ).id;
+    // Nobody reads the answers directly; the sender and the team owner can, other members and outsiders can't.
+    const direct = await as(alice, ({ q }) => q("select * from public.app_form_entries")).catch(() => []);
+    assert(direct.length === 0, "entries readable directly");
+    const mine = await as(alice, ({ one }) => one("select answers, submitted_by from public.get_app_form_entry($1)", [msgId]));
+    assert(mine.answers.inv_04 === 1067 && mine.submitted_by === alice, `entry wrong: ${JSON.stringify(mine)}`);
+    const ownerSees = await as(manager, ({ q }) => q("select message_id from public.list_app_form_entries($1)", [general]));
+    assert(ownerSees.some((e) => e.message_id === msgId), "team owner can't see the entry to edit");
+    const bobSees = await as(bob, ({ q }) => q("select message_id from public.list_app_form_entries($1)", [general]));
+    assert(!bobSees.some((e) => e.message_id === msgId), "another member can edit someone else's entry");
+    await expectError(as(bob, ({ q }) => q("select * from public.get_app_form_entry($1)", [msgId])), /can't change it/);
+    await expectError(as(mallory, ({ q }) => q("select * from public.list_app_form_entries($1)", [general])), /not found/);
+    // Only the server corrects entries, and only for people allowed to.
+    await expectError(as(alice, ({ q }) => q("select public.update_app_form_submission($1, $2, 'x')", [msgId, alice])), /permission denied/);
+    await expectError(service(({ q }) => q("select public.update_app_form_submission($1, $2, 'x')", [msgId, bob])), /can't change it/);
+    // The team owner (e.g. the O&M head) fixes INV-04: same post, new card, marked edited, history kept.
+    const same = (
+      await service(({ one }) =>
+        one("select public.update_app_form_submission($1, $2, 'Bassi: all inverters OK', $3::jsonb, $4, $5::jsonb) as id", [msgId, manager, card("1367", "OK"), ["bob@diwakar.test"], answers(1367)]),
+      )
+    ).id;
+    assert(same === msgId, "correction posted a new message");
+    const msg = await as(bob, ({ one }) => one("select sender_id, body, edited_at, mentions from public.messages where id = $1", [msgId]));
+    assert(msg.sender_id === alice && msg.body === "Bassi: all inverters OK" && msg.edited_at !== null, `post not updated: ${JSON.stringify(msg)}`);
+    assert(msg.mentions.length === 1 && msg.mentions[0] === bob, "new mention missing");
+    const told = await rows("select actor_id from public.notifications where user_id = $1 and message_id = $2", [bob, msgId]);
+    assert(told.length === 1 && told[0].actor_id === manager, "newly mentioned person not notified");
+    const seen = await as(bob, ({ one }) => one("select payload from public.message_cards where message_id = $1", [msgId]));
+    assert(seen.payload.rows[0][1] === "1367", "card not updated");
+    const entry = await as(alice, ({ one }) => one("select answers, edit_count, updated_by from public.get_app_form_entry($1)", [msgId]));
+    assert(entry.answers.inv_04 === 1367 && entry.edit_count === 1 && entry.updated_by === manager, `entry not updated: ${JSON.stringify(entry)}`);
+    const history = await rows("select changed_by, previous_answers, new_answers from public.app_form_entry_changes where message_id = $1", [msgId]);
+    assert(history.length === 1 && history[0].changed_by === manager && history[0].previous_answers.inv_04 === 1067 && history[0].new_answers.inv_04 === 1367, "change not recorded");
+    // The sender can correct it too; a deleted post or a turned-off form can't be edited.
+    await service(({ q }) => q("select public.update_app_form_submission($1, $2, 'Bassi: fixed again', null, '{}', $3::jsonb)", [msgId, alice, answers(1368)]));
+    const noCard = await rows("select 1 from public.message_cards where message_id = $1", [msgId]);
+    assert(noCard.length === 0, "card kept when the correction has none");
+    await as(manager, ({ q }) => q("select public.revoke_app_form($1)", [form.form_id]));
+    await expectError(as(alice, ({ q }) => q("select * from public.get_app_form_entry($1)", [msgId])), /can't change it/);
+    await expectError(service(({ q }) => q("select public.update_app_form_submission($1, $2, 'x')", [msgId, alice])), /can't change it/);
+  });
+
   console.log("\nAttachments and storage");
 
   await check("attachment uploads are scoped to conversation and uploader", async () => {

@@ -525,6 +525,15 @@ export type Database = {
         Args: { p_conversation_id: string };
         Returns: { id: string; name: string; description: string | null; endpoint_url: string | null; created_at: string; last_used_at: string | null; submit_count: number }[];
       };
+      /** Added by 20261214000100_form_entry_edits.sql. */
+      list_app_form_entries: {
+        Args: { p_conversation_id: string };
+        Returns: { message_id: string; form_id: string; edit_count: number; updated_at: string; updated_by: string | null }[];
+      };
+      get_app_form_entry: {
+        Args: { p_message_id: string };
+        Returns: { message_id: string; form_id: string; answers: Json; submitted_by: string | null; edit_count: number; updated_at: string; updated_by: string | null }[];
+      };
       create_poll: {
         Args: { p_message_id: string; p_question: string; p_options: string[]; p_allow_multiple?: boolean; p_anonymous?: boolean; p_closes_at?: string | null };
         Returns: string;

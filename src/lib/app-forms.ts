@@ -97,7 +97,11 @@ export const formSubmitResultSchema = z.union([
 export type FormSubmitResult = z.infer<typeof formSubmitResultSchema>;
 
 /** The request body the website and the phone app send to /api/forms/<id>/open and /submit. */
-export const formRequestSchema = z.object({ values: formValuesSchema.optional() });
+export const formRequestSchema = z.object({
+  values: formValuesSchema.optional(),
+  /** Submit only: correct this earlier entry (its post in the channel) instead of posting a new one. */
+  editMessageId: z.string().uuid().optional(),
+});
 
 // ---------------------------------------------------------------------------
 // Shared rules

@@ -18,6 +18,46 @@ export type FormTarget = {
   teamName: string;
 };
 
+/** Sent with "form.submit" when an entry is corrected in Connect. */
+export type FormEntryEdit = {
+  editing: true;
+  /** The post in the channel that is being corrected. */
+  messageId: string;
+  /** The answers as they were before this correction. */
+  previousValues: FormValues;
+  submittedBy: { id: string | null; email: string | null; name: string | null };
+  submittedAt: string;
+};
+
+/**
+ * An earlier entry the caller may correct (they filled it, own the team, or are an
+ * administrator), checked through their own RLS-bound client.
+ */
+export async function loadEntryForEdit(messageId: string, formId: string, caller: Caller): Promise<FormEntryEdit> {
+  const denied = new ApiError("forbidden", "This entry can't be changed any more, or you can't change it.");
+  const { data, error } = await caller.supabase.rpc("get_app_form_entry", { p_message_id: messageId });
+  const row = data?.[0];
+  if (error || !row || row.form_id !== formId) {
+    if (error && /function .* does not exist|could not find the function|PGRST202/i.test(`${error.message} ${error.code}`)) {
+      throw new ApiError("not_configured", "Editing entries needs the latest database update. Ask your administrator to apply it.");
+    }
+    throw denied;
+  }
+  const admin = requireServiceClient();
+  const [{ data: profile }, { data: details }, { data: message }] = await Promise.all([
+    row.submitted_by ? admin.from("profiles").select("display_name").eq("id", row.submitted_by).maybeSingle() : Promise.resolve({ data: null }),
+    row.submitted_by ? admin.from("profile_details").select("email").eq("user_id", row.submitted_by).maybeSingle() : Promise.resolve({ data: null }),
+    admin.from("messages").select("created_at").eq("id", messageId).maybeSingle(),
+  ]);
+  return {
+    editing: true,
+    messageId,
+    previousValues: (row.answers ?? {}) as FormValues,
+    submittedBy: { id: row.submitted_by, email: details?.email ?? null, name: profile?.display_name ?? null },
+    submittedAt: message?.created_at ?? row.updated_at,
+  };
+}
+
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const TIMEOUT_MS = 15_000;
 
@@ -86,6 +126,8 @@ export async function callFormEndpoint<T>(
   event: "form.open" | "form.submit",
   values: FormValues,
   schema: ZodSchema<T>,
+  /** A correction of an earlier entry: who filled it first, so the app replaces that entry. */
+  entry?: FormEntryEdit,
 ): Promise<T> {
   const url = checkAddress(target.endpointUrl);
   const body = JSON.stringify({
@@ -94,6 +136,7 @@ export async function callFormEndpoint<T>(
     channel: { conversationId: target.conversationId, name: target.channelName, team: target.teamName },
     user: { id: caller.user.id, email: caller.user.email ?? null, name: caller.displayName },
     values,
+    ...(entry ? { entry } : {}),
     sentAt: new Date().toISOString(),
   });
   const timestamp = String(Math.floor(Date.now() / 1000));

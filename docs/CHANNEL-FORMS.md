@@ -13,8 +13,9 @@ other company app) for two things:
    `key`. Posting again with the same key updates that card instead of adding
    a new one, so sites that report late fill in the same report.
 
-Connect stores no plant data and does no plant maths. The Suite is the single
-source of truth.
+Connect does no plant maths: the Suite saves, calculates and reports. Connect
+keeps each entry's answers next to its post, only so that a mistake can be
+corrected **in Connect** (section 10); the Suite's record is replaced each time.
 
 ```
 Technician (Connect, web or phone)
@@ -386,3 +387,49 @@ such as `→ /`, `_ %` and `No` count as empty. Outage times written without a
 
 The reading rules are in `src/lib/report-paste.ts` (the phone app uses a copy:
 `npm run sync-shared` in `mobile/`).
+
+---
+
+## 10. Correcting an entry in Connect
+
+Mistakes are fixed in Connect, not in the Suite. Under each posted entry,
+**Edit entry** reopens the form with the answers that were sent. Saving sends
+them to the Suite again, and the same post and its card are updated in place
+(marked as edited) instead of posting again.
+
+**Who sees Edit entry:** the person who filled it, the team's owners (e.g. the
+O&M head) and organization owners/admins. Others in the channel see the post
+only. Entries can't be edited once the post is deleted, the form is turned
+off, or the channel is archived.
+
+**What the Suite receives:** an ordinary `form.submit`, signed as usual, with
+one extra block:
+
+```json
+{
+  "event": "form.submit",
+  "user": { "id": "…", "email": "om.head@diwakarsolar.com", "name": "O&M head" },
+  "values": { "date": "2026-12-13", "site": "thikariya", "inv_03": 1367, "…": "…" },
+  "entry": {
+    "editing": true,
+    "messageId": "…",
+    "previousValues": { "date": "2026-12-13", "site": "thikariya", "inv_03": 67, "…": "…" },
+    "submittedBy": { "id": "…", "email": "technician@diwakarsolar.com", "name": "Ramesh T." },
+    "submittedAt": "2026-12-13T13:14:00Z"
+  }
+}
+```
+
+- `user` is the person **making the correction**; `entry.submittedBy` is who
+  filled it first. Keep the entry credited to the technician and record the
+  correction against `user` in the change history.
+- If the date or site changed, `previousValues` says which entry to replace or
+  remove.
+- Answer exactly as for a new entry (`ok`, `text`, `card`, `mentions`). People
+  newly @mentioned by the correction (e.g. an inverter that now needs checking)
+  are notified.
+- When the corrected day is already in the all-sites report, post the report
+  again with its `key` so it updates too.
+
+Connect keeps every correction (who, when, the answers before and after) in
+`app_form_entry_changes`.

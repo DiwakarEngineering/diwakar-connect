@@ -26,6 +26,37 @@ export function useChannelForms(conversationId: string, isChannel: boolean) {
   return { forms, reload };
 }
 
+/** A post that is a form entry the viewer may correct (they filled it, own the team, or are an admin). */
+export type FormEntryRef = { messageId: string; formId: string; editCount: number };
+
+/**
+ * The editable form entries in a channel, by post. Reloads when refreshKey changes
+ * (e.g. when cards arrive or change), so a new entry gets its Edit button.
+ */
+export function useFormEntries(conversationId: string, isChannel: boolean, refreshKey: unknown) {
+  const [entries, setEntries] = useState<Map<string, FormEntryRef>>(new Map());
+  const reload = useCallback(async () => {
+    if (!isChannel) return;
+    const { data, error } = await getSupabaseBrowserClient().rpc("list_app_form_entries", { p_conversation_id: conversationId });
+    // Before the database update is applied the function doesn't exist: nothing to edit.
+    if (error) return setEntries(new Map());
+    setEntries(new Map((data ?? []).map((e) => [e.message_id, { messageId: e.message_id, formId: e.form_id, editCount: e.edit_count }])));
+  }, [conversationId, isChannel]);
+  useEffect(() => {
+    const t = setTimeout(() => void reload(), 0);
+    return () => clearTimeout(t);
+  }, [reload, refreshKey]);
+  return { entries, reload };
+}
+
+/** The answers of an entry, to correct them. */
+export async function getFormEntry(messageId: string): Promise<{ formId: string; values: FormValues }> {
+  const { data, error } = await getSupabaseBrowserClient().rpc("get_app_form_entry", { p_message_id: messageId });
+  const row = data?.[0];
+  if (error || !row) throw new FormApiError("This entry can't be changed any more, or you can't change it.");
+  return { formId: row.form_id, values: (row.answers ?? {}) as FormValues };
+}
+
 type ApiFailure = { error?: { code?: string; message?: string }; ok?: false; message?: string; errors?: Record<string, string> };
 
 export class FormApiError extends Error {
@@ -37,10 +68,10 @@ export class FormApiError extends Error {
   }
 }
 
-async function post<T>(path: string, values: FormValues): Promise<T> {
+async function post<T>(path: string, values: FormValues, editMessageId?: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values }), credentials: "same-origin" });
+    res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values, editMessageId }), credentials: "same-origin" });
   } catch {
     throw new FormApiError("Can't reach the server. Check your connection and try again.");
   }
@@ -51,4 +82,6 @@ async function post<T>(path: string, values: FormValues): Promise<T> {
 }
 
 export const openForm = (formId: string, values: FormValues = {}) => post<{ form: FormDefinition }>(`/api/forms/${formId}/open`, values).then((r) => r.form);
-export const submitForm = (formId: string, values: FormValues) => post<{ ok: true; messageId: string; message: string | null }>(`/api/forms/${formId}/submit`, values);
+/** Sends the answers; with editMessageId they correct that earlier entry (its post is updated in place). */
+export const submitForm = (formId: string, values: FormValues, editMessageId?: string) =>
+  post<{ ok: true; messageId: string; edited?: boolean; message: string | null }>(`/api/forms/${formId}/submit`, values, editMessageId);

@@ -45,6 +45,33 @@ export function useChannelForms(conversationId: string, isChannel: boolean) {
   return { forms, reload };
 }
 
+/** A post that is a form entry the viewer may correct (they filled it, own the team, or are an admin). */
+export type FormEntryRef = { messageId: string; formId: string; editCount: number };
+
+/** The editable form entries in a channel, by post. Reloads when refreshKey changes (e.g. cards arrive). */
+export function useFormEntries(conversationId: string, isChannel: boolean, refreshKey: unknown) {
+  const [entries, setEntries] = useState<Map<string, FormEntryRef>>(new Map());
+  const reload = useCallback(async () => {
+    if (!isChannel) return;
+    const { data, error } = await supabase.rpc("list_app_form_entries", { p_conversation_id: conversationId });
+    if (error) return setEntries(new Map());
+    setEntries(new Map((data ?? []).map((e) => [e.message_id, { messageId: e.message_id, formId: e.form_id, editCount: e.edit_count }])));
+  }, [conversationId, isChannel]);
+  useEffect(() => {
+    const t = setTimeout(() => void reload(), 0);
+    return () => clearTimeout(t);
+  }, [reload, refreshKey]);
+  return { entries, reload };
+}
+
+/** The answers of an entry, to correct them. */
+export async function getFormEntry(messageId: string): Promise<{ formId: string; values: FormValues }> {
+  const { data, error } = await supabase.rpc("get_app_form_entry", { p_message_id: messageId });
+  const row = data?.[0];
+  if (error || !row) throw new Error("This entry can't be changed any more, or you can't change it.");
+  return { formId: row.form_id, values: (row.answers ?? {}) as FormValues };
+}
+
 class FormApiError extends Error {
   constructor(
     message: string,
@@ -55,7 +82,7 @@ class FormApiError extends Error {
 }
 
 /** Calls the website's form API as the signed-in member. */
-async function formApi<T>(path: string, values: FormValues): Promise<T> {
+async function formApi<T>(path: string, values: FormValues, editMessageId?: string): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new FormApiError("Your session has expired. Please sign in again.");
@@ -64,7 +91,7 @@ async function formApi<T>(path: string, values: FormValues): Promise<T> {
     res = await fetch(`${config.siteUrl}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ values }),
+      body: JSON.stringify({ values, editMessageId }),
     });
   } catch {
     throw new FormApiError("Can't reach the server. Check your connection and try again.");
@@ -94,11 +121,14 @@ export function FormsBar({ forms, onOpen }: { forms: ChannelForm[]; onOpen: (for
 export function AppFormSheet({
   form,
   pastedText,
+  edit,
   onClose,
 }: {
   form: ChannelForm | null;
   /** A report pasted in the channel (the WhatsApp daily generation text): fills the form from it once it opens. */
   pastedText?: string | null;
+  /** Correcting an earlier entry: its post and the answers it was sent with. */
+  edit?: { messageId: string; values: FormValues } | null;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -118,6 +148,8 @@ export function AppFormSheet({
   const [pasteFilling, setPasteFilling] = useState(false);
   const pendingReport = useRef<ParsedReport | null>(null);
   const initialPaste = useRef<string | null>(null);
+  const initialEdit = useRef<FormValues | null>(null);
+  const editing = edit ?? null;
 
   const load = useCallback(
     async (current: FormValues, base: FormDefinition | null) => {
@@ -169,10 +201,11 @@ export function AppFormSheet({
       setPasteFilling(false);
       pendingReport.current = null;
       initialPaste.current = pastedText?.trim() ? pastedText : null;
+      initialEdit.current = edit?.values ?? null;
       void load({}, null);
     }, 0);
     return () => clearTimeout(t);
-    // pastedText is read once, when the form opens.
+    // pastedText and edit are read once, when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, load]);
 
@@ -200,6 +233,20 @@ export function AppFormSheet({
     },
     [def, values, load],
   );
+
+  // Correcting an entry: put its answers back. If the site or date decides the boxes, reload for them first.
+  useEffect(() => {
+    if (!def || !initialEdit.current) return;
+    const saved = initialEdit.current;
+    initialEdit.current = null;
+    const t = setTimeout(() => {
+      const merged: FormValues = { ...values, ...saved };
+      setValues(merged);
+      const reload = def.fields.some((f) => isInput(f) && f.refresh && JSON.stringify(values[f.id] ?? "") !== JSON.stringify(merged[f.id] ?? ""));
+      if (reload) void load(merged, def);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [def, values, load]);
 
   // A report pasted in the channel: fill it in as soon as the form has opened.
   useEffect(() => {
@@ -229,9 +276,10 @@ export function AppFormSheet({
     if (Object.keys(found).length) return setMessage("Please fill the highlighted answers.");
     setBusy(true);
     try {
-      const res = await formApi<{ ok: true; message: string | null }>(`/api/forms/${form.id}/submit`, valuesToSend(def, values));
+      const res = await formApi<{ ok: true; message: string | null }>(`/api/forms/${form.id}/submit`, valuesToSend(def, values), editing?.messageId);
       onClose();
       if (res.message) Alert.alert(form.name, res.message);
+      else if (editing) Alert.alert("Entry corrected", "The post in the channel is updated.");
     } catch (e) {
       if (e instanceof FormApiError) {
         setErrors(e.fieldErrors);
@@ -252,7 +300,7 @@ export function AppFormSheet({
             <X size={22} color={colors.ink600} />
           </IconButton>
           <Text style={st.sheetTitle} numberOfLines={1}>
-            {def?.title ?? form?.name ?? "Form"}
+            {(editing ? "Edit: " : "") + (def?.title ?? form?.name ?? "Form")}
           </Text>
           <View style={{ width: 44, alignItems: "center" }}>{refreshing ? <ActivityIndicator color={colors.brand600} /> : null}</View>
         </View>
@@ -276,6 +324,12 @@ export function AppFormSheet({
                   <Text style={[st.noticeText, def.notice.tone === "warn" ? { color: colors.warning600 } : null]}>{def.notice.text}</Text>
                 </View>
               ) : null}
+              {editing ? (
+                <View style={st.notice}>
+                  <Info size={16} color={colors.brand700} />
+                  <Text style={st.noticeText}>You&apos;re correcting an entry already posted in the channel. Saving updates that post and the Suite&apos;s record; the change is kept with your name.</Text>
+                </View>
+              ) : null}
               <PasteReport
                 open={pasteOpen}
                 text={pasteText}
@@ -295,7 +349,7 @@ export function AppFormSheet({
               </View>
             </ScrollView>
             <View style={[st.foot, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-              <Button title={def.submitLabel ?? "Send"} onPress={() => void submit()} loading={busy} disabled={refreshing} />
+              <Button title={editing ? "Save correction" : (def.submitLabel ?? "Send")} onPress={() => void submit()} loading={busy} disabled={refreshing} />
             </View>
           </>
         )}
