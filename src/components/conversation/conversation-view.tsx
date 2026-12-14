@@ -179,6 +179,8 @@ function ReadyConversation({
   // Channel forms (e.g. the Diwakar Suite daily generation form): the bar above the messages and the "+" menu.
   const channelForms = useChannelForms(meta.id, meta.kind === "channel");
   const [fillingForm, setFillingForm] = useState<ChannelForm | null>(null);
+  // A daily report pasted in the message box, to fill the form from.
+  const [pastedReport, setPastedReport] = useState<string | null>(null);
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
   const approverChoices = useMemo(() => otherMemberIds.map((id) => people.get(id)).filter((p): p is NonNullable<typeof p> => !!p && p.employment_status === "active"), [otherMemberIds, people]);
   const cardFor = useCallback(
@@ -468,9 +470,23 @@ function ReadyConversation({
           onCreate={meta.canPost && approvals.available ? setCreating : undefined}
           onCreatePoll={meta.canPost && polls.available ? () => setPollOpen(true) : undefined}
           forms={meta.canPost ? channelForms.forms : undefined}
-          onOpenForm={(id) => setFillingForm(channelForms.forms.find((f) => f.id === id) ?? null)}
+          onOpenForm={(id) => {
+            setPastedReport(null);
+            setFillingForm(channelForms.forms.find((f) => f.id === id) ?? null);
+          }}
+          onFillFormFromText={(id, text) => {
+            setPastedReport(text);
+            setFillingForm(channelForms.forms.find((f) => f.id === id) ?? null);
+          }}
         />
-        <AppFormDialog form={fillingForm} onClose={() => setFillingForm(null)} />
+        <AppFormDialog
+          form={fillingForm}
+          pastedText={pastedReport}
+          onClose={() => {
+            setFillingForm(null);
+            setPastedReport(null);
+          }}
+        />
         <ApprovalDialog
           open={creating !== null}
           onClose={() => setCreating(null)}

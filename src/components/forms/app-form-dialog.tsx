@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { Info, Plus, TriangleAlert, X } from "lucide-react";
+import { ClipboardPaste, Info, Plus, TriangleAlert, X } from "lucide-react";
 import {
   checkValues,
   formatNumber,
@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select, Textarea } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
+import { fillFromReport, parseReport, type FillResult, type ParsedReport } from "@/lib/report-paste";
 import { useToast } from "@/components/ui/toast";
 import { FormApiError, openForm, submitForm, type ChannelForm } from "./use-channel-forms";
 
@@ -33,7 +34,16 @@ const WIDTH = {
 } as const;
 
 /** Fills a channel form (e.g. the Diwakar Suite daily generation form) and posts the result in the channel. */
-export function AppFormDialog({ form, onClose }: { form: ChannelForm | null; onClose: () => void }) {
+export function AppFormDialog({
+  form,
+  pastedText,
+  onClose,
+}: {
+  form: ChannelForm | null;
+  /** A report pasted in the channel (e.g. the WhatsApp daily generation text): fills the form from it once it opens. */
+  pastedText?: string | null;
+  onClose: () => void;
+}) {
   const { push } = useToast();
   const [def, setDef] = useState<FormDefinition | null>(null);
   const [values, setValues] = useState<FormValues>({});
@@ -45,6 +55,13 @@ export function AppFormDialog({ form, onClose }: { form: ChannelForm | null; onC
   const request = useRef(0);
   // The answers the form was last loaded with: a "refresh" field only reloads when it really changed.
   const loaded = useRef<FormValues>({});
+  // Pasted report: the box, what was filled, and a report waiting for the form to reload (new site's inverters).
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteResult, setPasteResult] = useState<Pick<FillResult, "filled" | "notes"> | null>(null);
+  const pendingReport = useRef<ParsedReport | null>(null);
+  const [pasteFilling, setPasteFilling] = useState(false);
+  const initialPaste = useRef<string | null>(null);
 
   const load = useCallback(
     async (current: FormValues, base: FormDefinition | null) => {
@@ -54,17 +71,29 @@ export function AppFormDialog({ form, onClose }: { form: ChannelForm | null; onC
       try {
         const next = await openForm(form.id, base ? valuesToSend(base, current) : {});
         if (n !== request.current) return;
-        const start = initialValues(next, current);
+        let start = initialValues(next, current);
         loaded.current = start;
+        const report = pendingReport.current;
+        pendingReport.current = null;
+        if (report) {
+          // The form now has this site's boxes: fill the rest of the report into them.
+          const filled = fillFromReport(next.fields, start, report);
+          start = filled.values as FormValues;
+          setPasteResult({ filled: filled.filled, notes: filled.notes });
+        }
         setDef(next);
         setValues(start);
         setLoadError(null);
       } catch (e) {
         if (n !== request.current) return;
+        pendingReport.current = null;
         if (base) setMessage(e instanceof Error ? e.message : "Couldn't update the form.");
         else setLoadError(e instanceof Error ? e.message : "Couldn't open the form.");
       } finally {
-        if (n === request.current) setRefreshing(false);
+        if (n === request.current) {
+          setRefreshing(false);
+          setPasteFilling(false);
+        }
       }
     },
     [form],
@@ -78,10 +107,52 @@ export function AppFormDialog({ form, onClose }: { form: ChannelForm | null; onC
       setErrors({});
       setMessage(null);
       setLoadError(null);
+      setPasteResult(null);
+      setPasteText(pastedText ?? "");
+      setPasteOpen(false);
+      pendingReport.current = null;
+      setPasteFilling(false);
+      initialPaste.current = pastedText?.trim() ? pastedText : null;
       void load({}, null);
     }, 0);
     return () => clearTimeout(t);
+    // pastedText is read once, when the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, load]);
+
+  /** Fills the answers from a pasted report. If the site or date reloads the form, fills again after it has. */
+  const applyReport = useCallback(
+    (text: string) => {
+      if (!def) return;
+      const report = parseReport(text);
+      const result = fillFromReport(def.fields, values, report);
+      if (result.filled.length === 0) {
+        setPasteResult({ filled: [], notes: ["Nothing in the pasted text matched this form. Paste the whole report, starting with its first line."] });
+        return;
+      }
+      setErrors({});
+      setMessage(null);
+      setPasteOpen(false);
+      const next = result.values as FormValues;
+      setValues(next);
+      setPasteResult({ filled: result.filled, notes: result.notes });
+      if (result.needsRefresh) {
+        pendingReport.current = report;
+        setPasteFilling(true);
+        void load(next, def);
+      }
+    },
+    [def, values, load],
+  );
+
+  // A report pasted in the channel: fill it in as soon as the form has opened.
+  useEffect(() => {
+    if (!def || !initialPaste.current) return;
+    const text = initialPaste.current;
+    initialPaste.current = null;
+    const t = setTimeout(() => applyReport(text), 0);
+    return () => clearTimeout(t);
+  }, [def, applyReport]);
 
   // After a failed send, bring the first highlighted answer (or the message) into view.
   const formRef = useRef<HTMLFormElement>(null);
@@ -180,6 +251,17 @@ export function AppFormDialog({ form, onClose }: { form: ChannelForm | null; onC
               <span>{def.notice.text}</span>
             </div>
           ) : null}
+          <PasteReport
+            open={pasteOpen}
+            text={pasteText}
+            result={pasteFilling ? null : pasteResult}
+            filling={pasteFilling}
+            onOpen={() => setPasteOpen(true)}
+            onCancel={() => setPasteOpen(false)}
+            onText={setPasteText}
+            onFill={() => applyReport(pasteText)}
+            onDismiss={() => setPasteResult(null)}
+          />
           <FormError message={message} />
           <div className={clsx("grid grid-cols-12 gap-x-3 gap-y-3 transition-opacity", refreshing && "pointer-events-none opacity-60")} aria-busy={refreshing}>
             {def.fields.map((f, i) =>
@@ -328,5 +410,81 @@ function FieldView({
         <Input type="text" value={text} placeholder={f.placeholder} maxLength={f.maxLength ?? 4000} onChange={(e) => onChange(f, e.target.value, false)} onBlur={() => onChange(f, text, true)} />
       )}
     </Field>
+  );
+}
+
+/** "Paste report": fill the form from the text technicians already write (the WhatsApp daily report). */
+function PasteReport({
+  open,
+  text,
+  result,
+  filling,
+  onOpen,
+  onCancel,
+  onText,
+  onFill,
+  onDismiss,
+}: {
+  open: boolean;
+  text: string;
+  result: Pick<FillResult, "filled" | "notes"> | null;
+  filling: boolean;
+  onOpen: () => void;
+  onCancel: () => void;
+  onText: (text: string) => void;
+  onFill: () => void;
+  onDismiss: () => void;
+}) {
+  if (filling) {
+    return (
+      <div className="flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-800" role="status">
+        <Spinner className="h-4 w-4" /> Filling the form from the report...
+      </div>
+    );
+  }
+  if (open) {
+    return (
+      <div className="space-y-2 rounded-xl border border-line bg-canvas p-3">
+        <label htmlFor="paste-report" className="block text-sm font-medium text-ink-800">
+          Paste the daily report
+        </label>
+        <p className="text-xs text-ink-500">The whole text, from &quot;Daily Generation Report&quot; to the end. You can check every answer before sending.</p>
+        <Textarea id="paste-report" rows={6} value={text} autoFocus onChange={(e) => onText(e.target.value)} placeholder={"📊 Daily Generation Report\n📍 Plant: 4.45 MW | Thikariya site\n📅 Date: 13/12/2026\n..."} />
+        <div className="flex justify-end gap-2">
+          <Button size="sm" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button size="sm" variant="primary" disabled={!text.trim()} onClick={onFill}>
+            Fill the form
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {result ? (
+        <div className={clsx("rounded-xl px-3 py-2 text-sm", result.filled.length ? "bg-success-50 text-success-700" : "bg-warning-50 text-warning-700")} role="status">
+          <div className="flex items-start justify-between gap-2">
+            <span className="font-medium">
+              {result.filled.length ? `Filled ${result.filled.length} answers from the report. Check them, then send.` : "Couldn't read the report."}
+            </span>
+            <button type="button" onClick={onDismiss} className="rounded p-0.5 opacity-70 hover:opacity-100" aria-label="Hide">
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          {result.notes.length ? (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-warning-700">
+              {result.notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+      <Button size="sm" variant="subtle" onClick={onOpen}>
+        <ClipboardPaste className="h-4 w-4" aria-hidden="true" /> {result ? "Paste another report" : "Paste report"}
+      </Button>
+    </div>
   );
 }

@@ -9,6 +9,7 @@ import { AlertCircle, BarChart3, Camera, CircleCheck, ClipboardList, FileText, I
 import { dayLabel, messageTime } from "@/lib/format";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
+import { looksLikeReport } from "@/lib/report-paste";
 import { useSession } from "@/providers/session";
 import { usePeopleById, type Person } from "@/providers/people";
 import { usePresenceState } from "@/providers/presence";
@@ -62,6 +63,9 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   // Channel forms (e.g. the Diwakar Suite daily generation form): the bar above the messages and the "+" menu.
   const channelForms = useChannelForms(meta.id, meta.kind === "channel");
   const [fillingForm, setFillingForm] = useState<ChannelForm | null>(null);
+  // A daily report pasted in the message box (the WhatsApp text): offer to fill the channel's form from it.
+  const [pastedReport, setPastedReport] = useState<string | null>(null);
+  const [reportDismissed, setReportDismissed] = useState(false);
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
   // Team owners can delete posts made by other apps (e.g. the Diwakar Suite report) in their channels.
   const [canManageApps, setCanManageApps] = useState(false);
@@ -254,6 +258,10 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const titleMax = screenW - 72 - (meta.kind === "channel" ? 60 : 104);
   const callTo = (media: "audio" | "video") => router.push({ pathname: "/call/[conversationId]", params: { conversationId: meta.id, media } });
   const canSend = (text.trim().length > 0 || files.length > 0) && !recording;
+  const reportForm = useMemo(() => {
+    if (!meta.canPost || reportDismissed || !channelForms.forms.length || !looksLikeReport(text)) return null;
+    return channelForms.forms.find((f) => /generation/i.test(f.name)) ?? channelForms.forms[0]!;
+  }, [meta.canPost, reportDismissed, channelForms.forms, text]);
 
   return (
     // iOS: KeyboardAvoidingView. Android (edge to edge): pad by the keyboard's height ourselves.
@@ -393,6 +401,27 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
               ))}
             </View>
           ) : null}
+          {reportForm && !recording && !editing ? (
+            <View style={st.reportBar} accessibilityLiveRegion="polite">
+              <ClipboardList size={16} color={colors.brand700} />
+              <Text style={st.reportBarText}>This looks like a daily generation report.</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setPastedReport(text);
+                  setText("");
+                  setReportDismissed(false);
+                  setFillingForm(reportForm);
+                }}
+                style={st.reportBarFill}
+              >
+                <Text style={st.reportBarFillText}>Fill {reportForm.name}</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Send as a message" onPress={() => setReportDismissed(true)} hitSlop={8}>
+                <X size={16} color={colors.ink500} />
+              </Pressable>
+            </View>
+          ) : null}
           <View style={st.inputRow}>
             {recording ? null : (
               <>
@@ -410,6 +439,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
                     value={text}
                     onChangeText={(v) => {
                       setText(v);
+                      if (!v.trim()) setReportDismissed(false);
                       if (v.trim()) notifyTyping();
                     }}
                     placeholder={meta.kind === "channel" ? `Post in #${title}` : "Type a message"}
@@ -528,7 +558,14 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
         onCreated={() => void approvals.reload()}
       />
       <PollSheet visible={pollOpen} onClose={() => setPollOpen(false)} conversationId={meta.id} me={userId} onCreated={() => void polls.reload()} />
-      <AppFormSheet form={fillingForm} onClose={() => setFillingForm(null)} />
+      <AppFormSheet
+        form={fillingForm}
+        pastedText={pastedReport}
+        onClose={() => {
+          setFillingForm(null);
+          setPastedReport(null);
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -689,6 +726,10 @@ function Bubble({
 
 
 const st = StyleSheet.create({
+  reportBar: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", backgroundColor: colors.brand50, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 6 },
+  reportBarText: { flex: 1, minWidth: 140, fontSize: 13, color: colors.brand800 },
+  reportBarFill: { backgroundColor: colors.brand600, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6 },
+  reportBarFillText: { fontSize: 13, fontWeight: "700", color: colors.white },
   headerTitle: { flexDirection: "row", alignItems: "center", gap: 10, maxWidth: 220 },
   headerIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: colors.brand50, alignItems: "center", justifyContent: "center" },
   headerName: { fontSize: 16, fontWeight: "700", color: colors.ink900 },

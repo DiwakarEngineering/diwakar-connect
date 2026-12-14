@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChevronDown, ClipboardList, Info, Plus, TriangleAlert, X } from "lucide-react-native";
+import { ChevronDown, ClipboardList, ClipboardPaste, Info, Plus, TriangleAlert, X } from "lucide-react-native";
 import { config } from "@/lib/config";
+import { fillFromReport, parseReport, type FillResult, type ParsedReport } from "@/lib/report-paste";
 import { supabase } from "@/lib/supabase";
 import { Button, IconButton } from "@/components/ui";
 import { colors } from "@/theme";
@@ -90,7 +91,16 @@ export function FormsBar({ forms, onOpen }: { forms: ChannelForm[]; onOpen: (for
 }
 
 /** Fills a channel form (e.g. the Diwakar Suite daily generation form); the result is posted in the channel. */
-export function AppFormSheet({ form, onClose }: { form: ChannelForm | null; onClose: () => void }) {
+export function AppFormSheet({
+  form,
+  pastedText,
+  onClose,
+}: {
+  form: ChannelForm | null;
+  /** A report pasted in the channel (the WhatsApp daily generation text): fills the form from it once it opens. */
+  pastedText?: string | null;
+  onClose: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const [def, setDef] = useState<FormDefinition | null>(null);
   const [values, setValues] = useState<FormValues>({});
@@ -101,6 +111,13 @@ export function AppFormSheet({ form, onClose }: { form: ChannelForm | null; onCl
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
   const loaded = useRef<FormValues>({});
+  // Pasted report: the box, what was filled, and a report waiting for the form to reload (new site's inverters).
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteResult, setPasteResult] = useState<Pick<FillResult, "filled" | "notes"> | null>(null);
+  const [pasteFilling, setPasteFilling] = useState(false);
+  const pendingReport = useRef<ParsedReport | null>(null);
+  const initialPaste = useRef<string | null>(null);
 
   const load = useCallback(
     async (current: FormValues, base: FormDefinition | null) => {
@@ -110,17 +127,29 @@ export function AppFormSheet({ form, onClose }: { form: ChannelForm | null; onCl
       try {
         const res = await formApi<{ form: FormDefinition }>(`/api/forms/${form.id}/open`, base ? valuesToSend(base, current) : {});
         if (n !== request.current) return;
-        const start = initialValues(res.form, current);
+        let start = initialValues(res.form, current);
         loaded.current = start;
+        const report = pendingReport.current;
+        pendingReport.current = null;
+        if (report) {
+          // The form now has this site's boxes: fill the rest of the report into them.
+          const filled = fillFromReport(res.form.fields, start, report);
+          start = filled.values as FormValues;
+          setPasteResult({ filled: filled.filled, notes: filled.notes });
+        }
         setDef(res.form);
         setValues(start);
         setLoadError(null);
       } catch (e) {
         if (n !== request.current) return;
+        pendingReport.current = null;
         if (base) setMessage(e instanceof Error ? e.message : "Couldn't update the form.");
         else setLoadError(e instanceof Error ? e.message : "Couldn't open the form.");
       } finally {
-        if (n === request.current) setRefreshing(false);
+        if (n === request.current) {
+          setRefreshing(false);
+          setPasteFilling(false);
+        }
       }
     },
     [form],
@@ -134,10 +163,52 @@ export function AppFormSheet({ form, onClose }: { form: ChannelForm | null; onCl
       setErrors({});
       setMessage(null);
       setLoadError(null);
+      setPasteResult(null);
+      setPasteText(pastedText ?? "");
+      setPasteOpen(false);
+      setPasteFilling(false);
+      pendingReport.current = null;
+      initialPaste.current = pastedText?.trim() ? pastedText : null;
       void load({}, null);
     }, 0);
     return () => clearTimeout(t);
+    // pastedText is read once, when the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, load]);
+
+  /** Fills the answers from a pasted report. If the site or date reloads the form, fills again after it has. */
+  const applyReport = useCallback(
+    (text: string) => {
+      if (!def) return;
+      const report = parseReport(text);
+      const result = fillFromReport(def.fields, values, report);
+      if (result.filled.length === 0) {
+        setPasteResult({ filled: [], notes: ["Nothing in the pasted text matched this form. Paste the whole report, starting with its first line."] });
+        return;
+      }
+      setErrors({});
+      setMessage(null);
+      setPasteOpen(false);
+      const next = result.values as FormValues;
+      setValues(next);
+      setPasteResult({ filled: result.filled, notes: result.notes });
+      if (result.needsRefresh) {
+        pendingReport.current = report;
+        setPasteFilling(true);
+        void load(next, def);
+      }
+    },
+    [def, values, load],
+  );
+
+  // A report pasted in the channel: fill it in as soon as the form has opened.
+  useEffect(() => {
+    if (!def || !initialPaste.current) return;
+    const text = initialPaste.current;
+    initialPaste.current = null;
+    const t = setTimeout(() => applyReport(text), 0);
+    return () => clearTimeout(t);
+  }, [def, applyReport]);
 
   function change(field: InputField, value: FormValue, refreshNow: boolean) {
     const next = { ...values, [field.id]: value };
@@ -205,6 +276,17 @@ export function AppFormSheet({ form, onClose }: { form: ChannelForm | null; onCl
                   <Text style={[st.noticeText, def.notice.tone === "warn" ? { color: colors.warning600 } : null]}>{def.notice.text}</Text>
                 </View>
               ) : null}
+              <PasteReport
+                open={pasteOpen}
+                text={pasteText}
+                result={pasteFilling ? null : pasteResult}
+                filling={pasteFilling}
+                onOpen={() => setPasteOpen(true)}
+                onCancel={() => setPasteOpen(false)}
+                onText={setPasteText}
+                onFill={() => applyReport(pasteText)}
+                onDismiss={() => setPasteResult(null)}
+              />
               {message ? <Text style={st.error}>{message}</Text> : null}
               <View style={[st.grid, refreshing && { opacity: 0.6 }]} pointerEvents={refreshing ? "none" : "auto"}>
                 {def.fields.map((f, i) =>
@@ -219,6 +301,85 @@ export function AppFormSheet({ form, onClose }: { form: ChannelForm | null; onCl
         )}
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+/** "Paste report": fill the form from the text technicians already write (the WhatsApp daily report). */
+function PasteReport({
+  open,
+  text,
+  result,
+  filling,
+  onOpen,
+  onCancel,
+  onText,
+  onFill,
+  onDismiss,
+}: {
+  open: boolean;
+  text: string;
+  result: Pick<FillResult, "filled" | "notes"> | null;
+  filling: boolean;
+  onOpen: () => void;
+  onCancel: () => void;
+  onText: (text: string) => void;
+  onFill: () => void;
+  onDismiss: () => void;
+}) {
+  if (filling) {
+    return (
+      <View style={st.notice} accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={colors.brand700} />
+        <Text style={st.noticeText}>Filling the form from the report...</Text>
+      </View>
+    );
+  }
+  if (open) {
+    return (
+      <View style={st.pasteBox}>
+        <Text style={st.label}>Paste the daily report</Text>
+        <Text style={st.help}>The whole text, from &quot;Daily Generation Report&quot; to the end. You can check every answer before sending.</Text>
+        <TextInput
+          style={[st.input, st.textarea, { minHeight: 140 }]}
+          multiline
+          autoFocus
+          value={text}
+          onChangeText={onText}
+          placeholder={"📊 Daily Generation Report\n📍 Plant: 4.45 MW | Thikariya site\n📅 Date: 13/12/2026\n..."}
+          placeholderTextColor={colors.ink400}
+          accessibilityLabel="Paste the daily report"
+        />
+        <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+          <Button title="Cancel" variant="secondary" onPress={onCancel} />
+          <Button title="Fill the form" onPress={onFill} disabled={!text.trim()} />
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      {result ? (
+        <View style={[st.pasteResult, !result.filled.length && st.noticeWarn]} accessibilityLiveRegion="polite">
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+            <Text style={[st.pasteResultTitle, !result.filled.length && { color: colors.warning600 }]}>
+              {result.filled.length ? `Filled ${result.filled.length} answers from the report. Check them, then send.` : "Couldn't read the report."}
+            </Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Hide" onPress={onDismiss} hitSlop={10}>
+              <X size={16} color={colors.ink500} />
+            </Pressable>
+          </View>
+          {result.notes.map((n) => (
+            <Text key={n} style={st.pasteNote}>
+              • {n}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+      <Pressable accessibilityRole="button" onPress={onOpen} style={st.add}>
+        <ClipboardPaste size={18} color={colors.brand700} />
+        <Text style={st.addText}>{result ? "Paste another report" : "Paste report"}</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -440,5 +601,9 @@ const st = StyleSheet.create({
   sum: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", backgroundColor: colors.canvas, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
   sumLabel: { fontSize: 13, fontWeight: "600", color: colors.ink500 },
   sumValue: { fontSize: 20, fontWeight: "800", color: colors.ink900 },
+  pasteBox: { gap: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, borderRadius: 12, padding: 12 },
+  pasteResult: { gap: 4, backgroundColor: colors.success50, borderRadius: 10, padding: 10 },
+  pasteResultTitle: { flex: 1, fontSize: 14, fontWeight: "600", color: colors.success600 },
+  pasteNote: { fontSize: 13, color: colors.warning600 },
   sumUnit: { fontSize: 14, fontWeight: "600", color: colors.ink600 },
 });

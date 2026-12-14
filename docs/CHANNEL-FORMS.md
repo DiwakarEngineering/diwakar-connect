@@ -347,3 +347,42 @@ Suite's own form works today.
    switched yet.
 3. Turn the Google Form off. If management still wants the sheet, export from
    the Suite.
+
+---
+
+## 9. Filling a form from a pasted report
+
+Technicians already write their day as a WhatsApp-style text report. They can
+paste that text instead of typing every box:
+
+- **In the channel:** paste the report in the message box. Connect shows
+  *"This looks like a daily generation report"* with **Fill Daily generation from it**
+  (or **Send as a message** to post the text as before).
+- **In the form:** **Paste report** at the top of the form.
+
+Connect reads the text **in the member's browser or phone**, fills the form, and
+shows what it filled plus anything to check ("Weather: "Cloudy Sky" isn't one of
+the choices"). Nothing is sent until the member presses the form's send button,
+so the Suite receives a normal `form.submit` and doesn't need to change.
+
+When the report sets the **Site** or **Date** (fields marked `refresh`), Connect
+first reloads the form so it has that site's inverter boxes, then fills them.
+
+Answers are matched to the Suite's fields by type and label, not fixed ids:
+
+| In the report | Fills |
+| --- | --- |
+| `Date: 13/12/2026` (also `13-12-26`, `2026-12-13`) | the `date` field |
+| `Plant: 04.45 MW \| Thikariya site` | the `select` labelled *Site* (or *Plant*): the option starting with that name; small spelling differences are allowed (*Thikriya* → *Thikariya – Reengus*) |
+| `INV- 01:- 1359.71 kWh / 22 String` (also `INV-1`, `Inverter 01`) | the `number` field labelled *INV-01* (and a field labelled *INV-01 strings*, if the form has one) |
+| `Today:- 15814.64 kWh`, `MTD:- …`, `Insolation:- …` | number fields labelled *Today* / *Total generation*, *MTD*, *Insolation*, if the form has them; otherwise Today is checked against the sum of the inverters |
+| `Weather:- Partly cloudy` | the *Weather* choice with the same words |
+| `Grid Failure:- …`, `Plant Trip:- …` (`No` = none) | the failure choice (*Grid failure* / *Plant failure* / *No*), the *Reason*, and *Outage times* from any "from – to" times in the text (`9:54 to 10:14`, `2:05 pm - 2:40 pm`) |
+| `Inverter Fault`, `String Issue`, cleaning cycles and completion | added to *Remarks* when filled in |
+
+A description can carry on to the next line (`On condition 09:00 am`). Blanks
+such as `→ /`, `_ %` and `No` count as empty. Outage times written without a
+"from – to" pair can't be read: the form asks for them.
+
+The reading rules are in `src/lib/report-paste.ts` (the phone app uses a copy:
+`npm run sync-shared` in `mobile/`).

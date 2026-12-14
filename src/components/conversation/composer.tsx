@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/toast";
 import type { Person } from "@/components/providers/people-provider";
 import { ALLOWED_ATTACHMENT_TYPES, MAX_FILES_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "@/lib/constants";
 import { fileSize } from "@/lib/format";
+import { looksLikeReport } from "@/lib/report-paste";
 import { EmojiPicker } from "./emoji-picker";
 import { StickerPicker } from "./stickers";
 import { VoiceRecorder } from "./voice-recorder";
@@ -33,6 +34,8 @@ type Props = {
   /** The channel's forms (e.g. Diwakar Suite's daily generation form), also in the "+" menu. */
   forms?: { id: string; name: string; description: string | null }[];
   onOpenForm?: (formId: string) => void;
+  /** A daily report was pasted: fill this form from the text instead of posting it. */
+  onFillFormFromText?: (formId: string, text: string) => void;
 };
 
 const ALLOWED = new Set<string>(ALLOWED_ATTACHMENT_TYPES);
@@ -53,6 +56,7 @@ export function Composer({
   onCreatePoll,
   forms,
   onOpenForm,
+  onFillFormFromText,
 }: Props) {
   const { push } = useToast();
   const [text, setText] = useState("");
@@ -66,6 +70,12 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const hintId = useId();
+  // A pasted daily report (the WhatsApp text) in a channel with a form: offer to fill the form from it.
+  const [reportDismissed, setReportDismissed] = useState(false);
+  const reportForm = useMemo(() => {
+    if (!forms?.length || !onFillFormFromText || reportDismissed || !looksLikeReport(text)) return null;
+    return forms.find((f) => /generation/i.test(f.name)) ?? forms[0]!;
+  }, [forms, onFillFormFromText, reportDismissed, text]);
 
   useEffect(() => {
     if (replyTo) textareaRef.current?.focus();
@@ -255,6 +265,27 @@ export function Composer({
           </ul>
         ) : null}
 
+        {reportForm ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-brand-50/60 px-3 py-2 text-sm" role="status">
+            <ClipboardList className="h-4 w-4 shrink-0 text-brand-700" aria-hidden="true" />
+            <span className="min-w-0 flex-1 text-brand-900">This looks like a daily generation report.</span>
+            <button
+              type="button"
+              onClick={() => {
+                onFillFormFromText!(reportForm.id, text);
+                setText("");
+                setReportDismissed(false);
+              }}
+              className="rounded-full bg-brand-600 px-3 py-1 text-xs font-semibold text-white hover:bg-brand-700"
+            >
+              Fill {reportForm.name} from it
+            </button>
+            <button type="button" onClick={() => setReportDismissed(true)} className="rounded-full px-2 py-1 text-xs font-medium text-ink-600 hover:bg-white">
+              Send as a message
+            </button>
+          </div>
+        ) : null}
+
         {files.length > 0 ? (
           <ul className="flex flex-wrap gap-2 px-3 pt-3" aria-label="Files to send">
             {files.map((f, i) => (
@@ -295,6 +326,7 @@ export function Composer({
           aria-activedescendant={showSuggestions ? `${listId}-${mentionIndex}` : undefined}
           onChange={(e) => {
             setText(e.target.value);
+            if (!e.target.value.trim()) setReportDismissed(false);
             updateMentionQuery(e.target.value, e.target.selectionStart);
             if (e.target.value.trim()) onTyping?.();
           }}
