@@ -5,7 +5,24 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
+import type { Tables } from "@/lib/database.types";
 import type { ConversationMeta } from "./types";
+
+/** What get_conversation_overview returns. */
+type Overview = {
+  conversation: Tables<"conversations">;
+  can_post: boolean | null;
+  user_state: { is_pinned: boolean; is_muted: boolean; is_favorite: boolean; cleared_at: string | null } | null;
+  channel: Tables<"channels"> | null;
+  team: { id: string; name: string; archived_at: string | null } | null;
+  can_manage_team: boolean | null;
+  members: { user_id: string; role: string | null; left_at: string | null }[];
+};
+
+/** PostgREST / Postgres "no such function": the migration isn't applied yet. */
+function isMissingFunction(error: { code?: string }) {
+  return error.code === "PGRST202" || error.code === "42883";
+}
 
 type State =
   | { status: "loading" }
@@ -20,6 +37,42 @@ export function useConversationMeta(conversationId: string) {
 
   const load = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
+    // One request (needs the 20261218000100_speed migration); the step-by-step
+    // queries below are kept for a database that doesn't have it yet.
+    const overview = await supabase.rpc("get_conversation_overview", { p_conversation: conversationId });
+    if (!overview.error) {
+      const o = overview.data as Overview | null;
+      if (!o || (o.conversation.kind === "channel" && !o.channel)) return setState({ status: "not-found" });
+      const current = o.members.filter((m) => !m.left_at);
+      const memberIds = current.map((m) => m.user_id);
+      const conversation = o.conversation;
+      setState({
+        status: "ready",
+        meta: {
+          id: conversation.id,
+          kind: conversation.kind,
+          title: "",
+          otherUserId:
+            conversation.kind === "direct" ? (memberIds.find((id) => id !== session.userId) ?? session.userId) : null,
+          memberIds,
+          canPost: !!o.can_post,
+          canManage:
+            conversation.kind === "channel"
+              ? !!o.can_manage_team
+              : current.some((m) => m.user_id === session.userId && m.role === "owner"),
+          isPinned: o.user_state?.is_pinned ?? false,
+          isMuted: o.user_state?.is_muted ?? false,
+          isFavorite: o.user_state?.is_favorite ?? false,
+          clearedAt: o.user_state?.cleared_at ?? null,
+          channel: o.channel,
+          team: o.team,
+          groupTitle: conversation.title,
+        },
+      });
+      return;
+    }
+    if (!isMissingFunction(overview.error)) return setState({ status: "error", message: friendlyError(overview.error) });
+
     const { data: conversation, error } = await supabase
       .from("conversations")
       .select("*")

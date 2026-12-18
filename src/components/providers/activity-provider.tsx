@@ -16,7 +16,10 @@ type ActivityContextValue = {
   unreadChats: number;
   unreadChannels: number;
   refresh: () => void;
-  /** Bumps whenever a new message arrives anywhere the user can see. */
+  /**
+   * Bumps after the unread counts are reloaded following new messages
+   * (at most about once a second, however many messages arrive).
+   */
   messageTick: number;
   /** Bumps after every refresh (e.g. a chat was pinned, muted or favourited elsewhere). */
   version: number;
@@ -25,6 +28,9 @@ type ActivityContextValue = {
 const ActivityContext = createContext<ActivityContextValue | null>(null);
 
 export const BROWSER_NOTIFICATIONS_KEY = "dc:browser-notifications";
+
+/** New messages within this window share one reload of the counts and lists. */
+const REFRESH_DELAY_MS = 1000;
 
 function browserNotificationsEnabled() {
   try {
@@ -58,7 +64,6 @@ export function ActivityProvider({ userId, children }: { userId: string; childre
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadChats, setUnreadChats] = useState(0);
   const [unreadChannels, setUnreadChannels] = useState(0);
-  const [messageTick, setMessageTick] = useState(0);
   const [version, setVersion] = useState(0);
   const timer = useRef<number | null>(null);
   const deliveredTimer = useRef<number | null>(null);
@@ -104,7 +109,7 @@ export function ActivityProvider({ userId, children }: { userId: string; childre
     timer.current = window.setTimeout(() => {
       timer.current = null;
       void load();
-    }, 400);
+    }, REFRESH_DELAY_MS);
   }, [load]);
 
   useEffect(() => {
@@ -180,10 +185,11 @@ export function ActivityProvider({ userId, children }: { userId: string; childre
         () => refresh(),
       )
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
-        setMessageTick((t) => t + 1);
         const m = payload.new as Tables<"messages">;
+        // One reload of the counts (and of the lists that follow `version`) per
+        // burst of messages, instead of several reloads for every message.
+        refresh();
         if (m.sender_id !== userId) {
-          refresh();
           markDelivered();
           alertForMessage(m);
         }
@@ -194,9 +200,11 @@ export function ActivityProvider({ userId, children }: { userId: string; childre
     };
   }, [alertForMessage, markDelivered, push, refresh, router, supabase, userId]);
 
+  // Lists reload when `version` changes; messageTick is the same value so that
+  // a list following both reloads once, not twice.
   const value = useMemo(
-    () => ({ unreadNotifications, unreadChats, unreadChannels, refresh, messageTick, version }),
-    [messageTick, refresh, unreadChannels, unreadChats, unreadNotifications, version],
+    () => ({ unreadNotifications, unreadChats, unreadChannels, refresh, messageTick: version, version }),
+    [refresh, unreadChannels, unreadChats, unreadNotifications, version],
   );
   return <ActivityContext.Provider value={value}>{children}</ActivityContext.Provider>;
 }

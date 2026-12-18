@@ -56,10 +56,13 @@ export async function updateSession(request: NextRequest, security?: SecurityHea
     },
   });
 
-  // getUser() validates the JWT with Supabase Auth (getSession() would not).
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims() verifies the JWT signature (getSession() would not). With the
+  // project's asymmetric signing keys it does so here, without a round trip
+  // to Supabase Auth on every page and chat switch; with a shared-secret key it
+  // falls back to asking Supabase Auth, as getUser() did. It also refreshes an
+  // expired session, like getUser().
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims?.sub ? data.claims : null;
 
   if (!user && !isPublicPath(pathname) && !pathname.startsWith("/api/")) {
     const url = request.nextUrl.clone();

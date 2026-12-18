@@ -620,6 +620,7 @@ export type Database = {
         Args: { p_message_id: string };
         Returns: { message_id: string; form_id: string; answers: Json; submitted_by: string | null; edit_count: number; updated_at: string; updated_by: string | null }[];
       };
+      get_conversation_overview: { Args: { p_conversation: string }; Returns: Json };
       delete_call_history: { Args: { p_call_ids: string[] }; Returns: number };
       clear_call_history: { Args: never; Returns: number };
       create_poll: {

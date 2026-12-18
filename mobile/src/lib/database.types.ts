@@ -530,6 +530,7 @@ export type Database = {
         Args: { p_conversation_id: string };
         Returns: { message_id: string; form_id: string; edit_count: number; updated_at: string; updated_by: string | null }[];
       };
+      get_conversation_overview: { Args: { p_conversation: string }; Returns: Json };
       get_app_form_entry: {
         Args: { p_message_id: string };
         Returns: { message_id: string; form_id: string; answers: Json; submitted_by: string | null; edit_count: number; updated_at: string; updated_by: string | null }[];

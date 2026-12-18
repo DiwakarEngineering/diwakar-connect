@@ -1288,6 +1288,43 @@ async function main() {
     assert(m.length === 0, "channel listed for a non-member");
   });
 
+  console.log("\nSpeed (one-request chat details, capped unread counts)");
+
+  await check("get_conversation_overview returns a chat's details to members only, through the same rules", async () => {
+    const t = randomUUID();
+    await as(manager, ({ q }) => q("insert into public.teams (id, name, created_by) values ($1, 'Site Ops', $2)", [t, manager]));
+    await as(manager, ({ q }) => q("insert into public.team_members (team_id, user_id) values ($1, $2)", [t, alice]));
+    const conv = (await rows("select c.id from public.conversations c join public.channels ch on ch.id = c.channel_id where ch.team_id = $1", [t]))[0].id;
+    const a = await as(alice, ({ one }) => one("select public.get_conversation_overview($1) as o", [conv]));
+    assert(a.o?.conversation?.id === conv && a.o.team?.name === "Site Ops" && a.o.channel?.team_id === t, `alice: ${JSON.stringify(a.o)}`);
+    assert(a.o.can_post === true && a.o.can_manage_team === false, "alice can post but not manage");
+    const ids = a.o.members.map((m) => m.user_id);
+    assert(ids.includes(alice) && ids.includes(manager), `members: ${ids}`);
+    const mgr = await as(manager, ({ one }) => one("select public.get_conversation_overview($1) as o", [conv]));
+    assert(mgr.o.can_manage_team === true, "team owner should manage");
+    const m = await as(mallory, ({ one }) => one("select public.get_conversation_overview($1) as o", [conv]));
+    assert(m.o === null, `outsider got ${JSON.stringify(m.o)}`);
+    const d = await as(alice, ({ one }) => one("select public.get_conversation_overview($1) as o", [dm]));
+    const dIds = d.o.members.map((x) => x.user_id).sort();
+    assert(d.o.conversation.kind === "direct" && dIds.includes(alice) && dIds.includes(bob), `dm: ${JSON.stringify(d.o)}`);
+    const md = await as(mallory, ({ one }) => one("select public.get_conversation_overview($1) as o", [dm]));
+    assert(md.o === null, "outsider saw a direct chat");
+    await expectError(as(null, ({ q }) => q("select public.get_conversation_overview($1)", [dm]), { role: "anon" }), /permission denied/);
+  });
+
+  await check("unread counts stop at 100 in the chat and channel lists", async () => {
+    const t = randomUUID();
+    await as(manager, ({ q }) => q("insert into public.teams (id, name, created_by) values ($1, 'Busy Team', $2)", [t, manager]));
+    await as(manager, ({ q }) => q("insert into public.team_members (team_id, user_id) values ($1, $2)", [t, alice]));
+    const conv = (await rows("select c.id from public.conversations c join public.channels ch on ch.id = c.channel_id where ch.team_id = $1", [t]))[0].id;
+    await as(manager, ({ q }) =>
+      q("insert into public.messages (conversation_id, sender_id, body) select $1, $2, 'update ' || g from generate_series(1, 120) g", [conv, manager]),
+    );
+    const c = await as(alice, ({ one }) => one("select unread_count from public.list_my_conversations() where conversation_id = $1", [conv]));
+    const ch = await as(alice, ({ one }) => one("select unread_count from public.list_my_channels() where conversation_id = $1", [conv]));
+    assert(c.unread_count === 100 && ch.unread_count === 100, `got ${c.unread_count} / ${ch.unread_count}`);
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     process.exitCode = 1;

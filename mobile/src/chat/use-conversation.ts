@@ -41,11 +41,48 @@ export type Meta = {
   teamName: string | null;
 };
 
+/** What get_conversation_overview returns (the parts the app uses). */
+type Overview = {
+  conversation: Tables<"conversations">;
+  can_post: boolean | null;
+  user_state: { cleared_at: string | null } | null;
+  channel: { name: string } | null;
+  team: { name: string } | null;
+  members: { user_id: string; left_at: string | null }[];
+};
+
 /** Conversation header data: kind, members, posting rights (the database is authoritative). */
 export function useMeta(conversationId: string, me: string) {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
+    // One request (needs the 20261218000100_speed migration); the step-by-step
+    // queries below are kept for a database that doesn't have it yet.
+    const overview = await supabase.rpc("get_conversation_overview", { p_conversation: conversationId });
+    if (!overview.error) {
+      const o = overview.data as Overview | null;
+      if (!o || (o.conversation.kind === "channel" && !o.channel)) {
+        return setError("This conversation isn't available. It may have been removed, or you're not a member.");
+      }
+      const memberIds = o.members.filter((x) => !x.left_at).map((x) => x.user_id);
+      const conv = o.conversation;
+      setError(null);
+      setMeta({
+        id: conv.id,
+        kind: conv.kind,
+        title: conv.title ?? "",
+        otherUserId: conv.kind === "direct" ? (memberIds.find((id) => id !== me) ?? me) : null,
+        memberIds,
+        canPost: !!o.can_post,
+        clearedAt: o.user_state?.cleared_at ?? null,
+        channelName: o.channel?.name ?? null,
+        channelId: conv.kind === "channel" ? (conv.channel_id ?? null) : null,
+        teamName: o.team?.name ?? null,
+      });
+      return;
+    }
+    if (overview.error.code !== "PGRST202" && overview.error.code !== "42883") return setError(friendlyError(overview.error));
+
     const { data: c, error: e } = await supabase.from("conversations").select("*").eq("id", conversationId).maybeSingle();
     if (e) return setError(friendlyError(e));
     if (!c) return setError("This conversation isn't available. It may have been removed, or you're not a member.");
