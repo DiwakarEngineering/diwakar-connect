@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MessageSquareOff } from "lucide-react";
+import { MessageSquareOff, PencilLine } from "lucide-react";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
 import { useActivity } from "@/components/providers/activity-provider";
@@ -36,6 +36,10 @@ import { PollCard } from "@/components/polls/poll-card";
 import { PollDialog } from "@/components/polls/poll-dialog";
 import { useMessageCards } from "@/components/cards/message-cards";
 import { TableCardView } from "@/components/cards/table-card";
+import { getFormEntry, useChannelForms, useFormEntries, type ChannelForm } from "@/components/forms/use-channel-forms";
+import { AppFormDialog } from "@/components/forms/app-form-dialog";
+import type { FormValues } from "@/lib/app-forms";
+import { FormsBar } from "@/components/forms/forms-bar";
 
 type Panel =
   | { type: "thread"; rootId: string }
@@ -173,19 +177,56 @@ function ReadyConversation({
   const cards = useMessageCards(meta.id);
   const appNameFor = useCallback((m: Message) => cards.byMessage.get(m.id)?.source, [cards]);
   const [pollOpen, setPollOpen] = useState(false);
+  // Channel forms (e.g. the Diwakar Suite daily generation form): the bar above the messages and the "+" menu.
+  const channelForms = useChannelForms(meta.id, meta.kind === "channel");
+  const [fillingForm, setFillingForm] = useState<ChannelForm | null>(null);
+  // A daily report pasted in the message box, to fill the form from.
+  const [pastedReport, setPastedReport] = useState<string | null>(null);
+  // Correcting an entry in Connect: the posts the viewer may edit, and the one being edited.
+  const formEntries = useFormEntries(meta.id, meta.kind === "channel", cards.byMessage);
+  const [editingEntry, setEditingEntry] = useState<{ messageId: string; values: FormValues } | null>(null);
+  const editEntry = useCallback(
+    async (messageId: string) => {
+      try {
+        const entry = await getFormEntry(messageId);
+        const form = channelForms.forms.find((f) => f.id === entry.formId);
+        if (!form) throw new Error("This form isn't available any more.");
+        setPastedReport(null);
+        setEditingEntry({ messageId, values: entry.values });
+        setFillingForm(form);
+      } catch (e) {
+        push({ tone: "error", title: "Can't edit this entry", description: e instanceof Error ? e.message : undefined });
+      }
+    },
+    [channelForms.forms, push],
+  );
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
   const approverChoices = useMemo(() => otherMemberIds.map((id) => people.get(id)).filter((p): p is NonNullable<typeof p> => !!p && p.employment_status === "active"), [otherMemberIds, people]);
   const cardFor = useCallback(
     (m: Message, attachments: Attachment[]) => {
       if (m.deleted_at) return null;
       const tc = cards.byMessage.get(m.id);
-      if (tc) return <TableCardView card={tc.payload} source={tc.source} intro={m.body} />;
+      const entry = formEntries.entries.get(m.id);
+      const editButton = entry ? (
+        <Button size="sm" variant="subtle" className="mt-2" onClick={() => void editEntry(m.id)}>
+          <PencilLine className="h-4 w-4" aria-hidden="true" /> Edit entry
+          {entry.editCount > 0 ? <span className="font-normal text-ink-500">· corrected {entry.editCount === 1 ? "once" : `${entry.editCount} times`}</span> : null}
+        </Button>
+      ) : null;
+      if (tc)
+        return (
+          <>
+            <TableCardView card={tc.payload} source={tc.source} intro={m.body} />
+            {editButton}
+          </>
+        );
+      if (editButton) return editButton;
       const poll = polls.byMessage.get(m.id);
       if (poll) return <PollCard poll={poll} me={me} isAdmin={isAdmin} people={people} onChanged={() => void polls.reload()} />;
       const a = approvals.byMessage.get(m.id);
       return a ? <ApprovalCard approval={a} me={me} people={people} attachments={attachments} onChanged={() => void approvals.reload()} /> : null;
     },
-    [approvals, cards, isAdmin, me, people, polls],
+    [approvals, cards, editEntry, formEntries.entries, isAdmin, me, people, polls],
   );
   const receiptFor = useCallback(
     (m: Message): "sent" | "delivered" | "read" | null => {
@@ -420,6 +461,16 @@ function ReadyConversation({
           }}
           onClearHistory={() => setClearOpen(true)}
         />
+        {meta.canPost ? (
+          <FormsBar
+            forms={channelForms.forms}
+            onOpen={(f) => {
+              setPastedReport(null);
+              setEditingEntry(null);
+              setFillingForm(f);
+            }}
+          />
+        ) : null}
         <MessageList
           api={api}
           people={people}
@@ -460,6 +511,28 @@ function ReadyConversation({
           onStopTyping={notifyStopped}
           onCreate={meta.canPost && approvals.available ? setCreating : undefined}
           onCreatePoll={meta.canPost && polls.available ? () => setPollOpen(true) : undefined}
+          forms={meta.canPost ? channelForms.forms : undefined}
+          onOpenForm={(id) => {
+            setPastedReport(null);
+            setEditingEntry(null);
+            setFillingForm(channelForms.forms.find((f) => f.id === id) ?? null);
+          }}
+          onFillFormFromText={(id, text) => {
+            setEditingEntry(null);
+            setPastedReport(text);
+            setFillingForm(channelForms.forms.find((f) => f.id === id) ?? null);
+          }}
+        />
+        <AppFormDialog
+          form={fillingForm}
+          pastedText={pastedReport}
+          edit={editingEntry}
+          onClose={() => {
+            setFillingForm(null);
+            setPastedReport(null);
+            setEditingEntry(null);
+            void formEntries.reload();
+          }}
         />
         <ApprovalDialog
           open={creating !== null}

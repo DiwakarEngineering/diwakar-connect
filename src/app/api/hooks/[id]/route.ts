@@ -13,7 +13,10 @@ export const dynamic = "force-dynamic";
  *
  *   POST /api/hooks/<id>
  *   Authorization: Bearer <secret>
- *   { "text": "...", "card": { "type": "table", "title": "...", "columns": [...], "rows": [[...]] } }
+ *   { "text": "...", "card": { "type": "table", "title": "...", "columns": [...], "rows": [[...]] }, "key": "daily-report-2026-12-09" }
+ *
+ * With a "key", a later post with the same key updates the earlier card in
+ * place (e.g. the daily report filling in sites that reported late).
  *
  * The secret is checked in the database (only its hash is stored).
  */
@@ -33,6 +36,7 @@ export const POST = handler("hooks.post", async (request: Request, ctx: { params
     p_secret: secret,
     p_body: input.text ?? "",
     p_card: input.card ?? null,
+    p_key: input.key ?? null,
   });
   if (error) {
     if (error.code === "42501") throw denied;
@@ -40,6 +44,6 @@ export const POST = handler("hooks.post", async (request: Request, ctx: { params
     logger.error("hooks.post_failed", { webhook: id, code: error.code ?? "unknown" });
     throw new ApiError("server_error", "Couldn't post the message. Please try again.");
   }
-  logger.info("hooks.posted", { webhook: id, card: !!input.card });
+  logger.info("hooks.posted", { webhook: id, card: !!input.card, keyed: !!input.key });
   return NextResponse.json({ ok: true, messageId: data });
 });

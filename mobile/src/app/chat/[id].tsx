@@ -5,10 +5,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { AlertCircle, BarChart3, Camera, CircleCheck, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Plus, Pin, PinOff, SendHorizontal, Settings, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
+import { AlertCircle, BarChart3, Camera, CircleCheck, ClipboardList, FileText, IndianRupee, Copy, CornerUpLeft, Forward, Hash, Image as ImageIcon, Paperclip, Pencil, Phone, Plus, Pin, PinOff, SendHorizontal, Settings, Sticker as StickerIcon, Trash2, Users, Video, X } from "lucide-react-native";
 import { dayLabel, messageTime } from "@/lib/format";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
+import { looksLikeReport } from "@/lib/report-paste";
 import { useSession } from "@/providers/session";
 import { usePeopleById, type Person } from "@/providers/people";
 import { usePresenceState } from "@/providers/presence";
@@ -21,6 +22,8 @@ import { VoiceButton } from "@/chat/voice-button";
 import { PollCard, PollSheet, useConversationPolls } from "@/chat/polls";
 import { TableCardView, useMessageCards } from "@/chat/table-card";
 import { ApprovalCard, ApprovalSheet, useConversationApprovals, type ApprovalKind } from "@/chat/approvals";
+import { AppFormSheet, FormsBar, getFormEntry, useChannelForms, useFormEntries, type ChannelForm } from "@/chat/app-forms";
+import type { FormValues } from "@/chat/app-forms-logic";
 import { useMessages, useMeta, useTyping, type LocalFile, type Message } from "@/chat/use-conversation";
 import { colors } from "@/theme";
 
@@ -58,6 +61,27 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const polls = useConversationPolls(meta.id);
   const cards = useMessageCards(meta.id);
   const approvals = useConversationApprovals(meta.id);
+  // Channel forms (e.g. the Diwakar Suite daily generation form): the bar above the messages and the "+" menu.
+  const channelForms = useChannelForms(meta.id, meta.kind === "channel");
+  const [fillingForm, setFillingForm] = useState<ChannelForm | null>(null);
+  // A daily report pasted in the message box (the WhatsApp text): offer to fill the channel's form from it.
+  const [pastedReport, setPastedReport] = useState<string | null>(null);
+  const [reportDismissed, setReportDismissed] = useState(false);
+  // Correcting an entry in Connect: the posts the viewer may edit, and the one being edited.
+  const formEntries = useFormEntries(meta.id, meta.kind === "channel", cards.byMessage);
+  const [editingEntry, setEditingEntry] = useState<{ messageId: string; values: FormValues } | null>(null);
+  async function editEntry(messageId: string) {
+    try {
+      const entry = await getFormEntry(messageId);
+      const form = channelForms.forms.find((f) => f.id === entry.formId);
+      if (!form) throw new Error("This form isn't available any more.");
+      setPastedReport(null);
+      setEditingEntry({ messageId, values: entry.values });
+      setFillingForm(form);
+    } catch (e) {
+      Alert.alert("Can't edit this entry", e instanceof Error ? e.message : "Please try again.");
+    }
+  }
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
   // Team owners can delete posts made by other apps (e.g. the Diwakar Suite report) in their channels.
   const [canManageApps, setCanManageApps] = useState(false);
@@ -250,6 +274,10 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   const titleMax = screenW - 72 - (meta.kind === "channel" ? 60 : 104);
   const callTo = (media: "audio" | "video") => router.push({ pathname: "/call/[conversationId]", params: { conversationId: meta.id, media } });
   const canSend = (text.trim().length > 0 || files.length > 0) && !recording;
+  const reportForm = useMemo(() => {
+    if (!meta.canPost || reportDismissed || !channelForms.forms.length || !looksLikeReport(text)) return null;
+    return channelForms.forms.find((f) => /generation/i.test(f.name)) ?? channelForms.forms[0]!;
+  }, [meta.canPost, reportDismissed, channelForms.forms, text]);
 
   return (
     // iOS: KeyboardAvoidingView. Android (edge to edge): pad by the keyboard's height ourselves.
@@ -295,6 +323,16 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
         }}
       />
 
+      {meta.canPost ? (
+        <FormsBar
+          forms={channelForms.forms}
+          onOpen={(f) => {
+            setEditingEntry(null);
+            setPastedReport(null);
+            setFillingForm(f);
+          }}
+        />
+      ) : null}
       {api.status === "loading" ? (
         <Loading />
       ) : api.status === "error" ? (
@@ -340,7 +378,21 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
                   appName={item.sender_id ? undefined : cards.byMessage.get(item.id)?.source}
                   poll={(() => {
                     const tc = cards.byMessage.get(item.id);
-                    if (tc) return <TableCardView card={tc.payload} source={tc.source} intro={item.body} />;
+                    const entry = item.deleted_at ? undefined : formEntries.entries.get(item.id);
+                    const editButton = entry ? (
+                      <Pressable accessibilityRole="button" accessibilityLabel="Edit entry" onPress={() => void editEntry(item.id)} style={st.editEntry} hitSlop={6}>
+                        <Pencil size={16} color={colors.brand700} />
+                        <Text style={st.editEntryText}>Edit entry{entry.editCount > 0 ? ` · corrected ${entry.editCount === 1 ? "once" : `${entry.editCount} times`}` : ""}</Text>
+                      </Pressable>
+                    ) : null;
+                    if (tc)
+                      return (
+                        <>
+                          <TableCardView card={tc.payload} source={tc.source} intro={item.body} />
+                          {editButton}
+                        </>
+                      );
+                    if (editButton) return editButton;
                     const ap = approvals.byMessage.get(item.id);
                     if (ap) return <ApprovalCard approval={ap} me={userId} people={people} attachments={api.attachments.get(item.id) ?? []} onChanged={() => void approvals.reload()} />;
                     const pl = polls.byMessage.get(item.id);
@@ -388,11 +440,33 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
               ))}
             </View>
           ) : null}
+          {reportForm && !recording && !editing ? (
+            <View style={st.reportBar} accessibilityLiveRegion="polite">
+              <ClipboardList size={16} color={colors.brand700} />
+              <Text style={st.reportBarText}>This looks like a daily generation report.</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setEditingEntry(null);
+                  setPastedReport(text);
+                  setText("");
+                  setReportDismissed(false);
+                  setFillingForm(reportForm);
+                }}
+                style={st.reportBarFill}
+              >
+                <Text style={st.reportBarFillText}>Fill {reportForm.name}</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Send as a message" onPress={() => setReportDismissed(true)} hitSlop={8}>
+                <X size={16} color={colors.ink500} />
+              </Pressable>
+            </View>
+          ) : null}
           <View style={st.inputRow}>
             {recording ? null : (
               <>
-                {approvals.available || polls.available ? (
-                  <Pressable accessibilityRole="button" accessibilityLabel="Approvals, bills and polls" onPress={() => setPlusOpen(true)} style={st.plus}>
+                {approvals.available || polls.available || channelForms.forms.length > 0 ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Approvals, bills, polls and forms" onPress={() => setPlusOpen(true)} style={st.plus}>
                     <Plus size={20} color={colors.brand600} />
                   </Pressable>
                 ) : null}
@@ -405,6 +479,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
                     value={text}
                     onChangeText={(v) => {
                       setText(v);
+                      if (!v.trim()) setReportDismissed(false);
                       if (v.trim()) notifyTyping();
                     }}
                     placeholder={meta.kind === "channel" ? `Post in #${title}` : "Type a message"}
@@ -483,6 +558,11 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
               ]
             : []),
           ...(polls.available ? [{ label: "Create a poll", hint: "Vote, live results", icon: <BarChart3 size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setPollOpen(true), 350) }] : []),
+          ...channelForms.forms.map((f) => ({ label: `Fill ${f.name}`, hint: f.description ?? "Form", icon: <ClipboardList size={20} color={colors.ink600} />, onPress: () => setTimeout(() => {
+            setEditingEntry(null);
+            setPastedReport(null);
+            setFillingForm(f);
+          }, 350) })),
         ]}
       />
       <ActionSheet
@@ -522,6 +602,17 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
         onCreated={() => void approvals.reload()}
       />
       <PollSheet visible={pollOpen} onClose={() => setPollOpen(false)} conversationId={meta.id} me={userId} onCreated={() => void polls.reload()} />
+      <AppFormSheet
+        form={fillingForm}
+        pastedText={pastedReport}
+        edit={editingEntry}
+        onClose={() => {
+          setFillingForm(null);
+          setPastedReport(null);
+          setEditingEntry(null);
+          void formEntries.reload();
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -682,6 +773,12 @@ function Bubble({
 
 
 const st = StyleSheet.create({
+  editEntry: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", marginTop: 6, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.brand50 },
+  editEntryText: { fontSize: 13, fontWeight: "600", color: colors.brand700 },
+  reportBar: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", backgroundColor: colors.brand50, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 6 },
+  reportBarText: { flex: 1, minWidth: 140, fontSize: 13, color: colors.brand800 },
+  reportBarFill: { backgroundColor: colors.brand600, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6 },
+  reportBarFillText: { fontSize: 13, fontWeight: "700", color: colors.white },
   headerTitle: { flexDirection: "row", alignItems: "center", gap: 10, maxWidth: 220 },
   headerIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: colors.brand50, alignItems: "center", justifyContent: "center" },
   headerName: { fontSize: 16, fontWeight: "700", color: colors.ink900 },

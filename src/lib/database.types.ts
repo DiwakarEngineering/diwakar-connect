@@ -438,6 +438,7 @@ export type Database = {
           webhook_id: string | null;
           source: string;
           payload: Json;
+          card_key: string | null;
           created_at: string;
         };
         Insert: never;
@@ -588,7 +589,38 @@ export type Database = {
       };
       revoke_incoming_webhook: { Args: { p_webhook_id: string }; Returns: undefined };
       delete_app_message: { Args: { p_message_id: string }; Returns: undefined };
-      post_incoming_webhook: { Args: { p_webhook_id: string; p_secret: string; p_body: string; p_card?: Json | null }; Returns: string };
+      post_incoming_webhook: { Args: { p_webhook_id: string; p_secret: string; p_body: string; p_card?: Json | null; p_key?: string | null }; Returns: string };
+      create_app_form: {
+        Args: { p_conversation_id: string; p_name: string; p_description: string | null; p_endpoint_url: string };
+        Returns: { form_id: string; secret: string }[];
+      };
+      list_app_forms: {
+        Args: { p_conversation_id: string };
+        Returns: { id: string; name: string; description: string | null; endpoint_url: string | null; created_at: string; last_used_at: string | null; submit_count: number }[];
+      };
+      revoke_app_form: { Args: { p_form_id: string }; Returns: undefined };
+      app_form_target: {
+        Args: { p_form_id: string; p_user_id: string };
+        Returns: { conversation_id: string; form_name: string; endpoint_url: string; signing_secret: string; channel_name: string; team_name: string }[];
+      };
+      post_app_form_submission: {
+        Args: { p_form_id: string; p_user_id: string; p_body: string; p_card?: Json | null; p_mention_emails?: string[]; p_answers?: Json | null };
+        Returns: string;
+      };
+      /** Added by 20261214000100_form_entry_edits.sql (service role only). */
+      update_app_form_submission: {
+        Args: { p_message_id: string; p_user_id: string; p_body: string; p_card?: Json | null; p_mention_emails?: string[]; p_answers?: Json | null };
+        Returns: string;
+      };
+      list_app_form_entries: {
+        Args: { p_conversation_id: string };
+        Returns: { message_id: string; form_id: string; edit_count: number; updated_at: string; updated_by: string | null }[];
+      };
+      get_app_form_entry: {
+        Args: { p_message_id: string };
+        Returns: { message_id: string; form_id: string; answers: Json; submitted_by: string | null; edit_count: number; updated_at: string; updated_by: string | null }[];
+      };
+      get_conversation_overview: { Args: { p_conversation: string }; Returns: Json };
       delete_call_history: { Args: { p_call_ids: string[] }; Returns: number };
       clear_call_history: { Args: never; Returns: number };
       create_poll: {

@@ -84,7 +84,9 @@ export function ConversationList() {
   useEffect(() => {
     const handle = window.setTimeout(() => void load(), search ? 250 : 0);
     return () => window.clearTimeout(handle);
-  }, [load, search, messageTick, pathname, version]);
+    // Not on every route change: opening a chat marks it read and refreshes
+    // activity, which bumps `version`.
+  }, [load, search, messageTick, version]);
 
   const people = usePeopleById((rows ?? []).flatMap((r) => [r.other_user_id, r.last_sender_id]));
 

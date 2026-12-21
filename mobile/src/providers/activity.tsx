@@ -40,6 +40,8 @@ export function ActivityProvider({ userId, dnd, children }: { userId: string; dn
   const [messageTick, setMessageTick] = useState(0);
   const [incoming, setIncoming] = useState<IncomingCall | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deliveredTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ringTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const muted = useRef(new Set<string>());
   const live = useRef({ pathname, dnd });
@@ -64,8 +66,26 @@ export function ActivityProvider({ userId, dnd, children }: { userId: string; dn
     timer.current = setTimeout(() => {
       timer.current = null;
       void load();
-    }, 400);
+    }, 1000);
   }, [load]);
+
+  // Lists reload on messageTick: one bump per burst of messages, not one per message.
+  const bumpTick = useCallback(() => {
+    if (tickTimer.current) return;
+    tickTimer.current = setTimeout(() => {
+      tickTimer.current = null;
+      setMessageTick((t) => t + 1);
+    }, 1000);
+  }, []);
+
+  // "Delivered" receipts, at most every 3 seconds.
+  const markDelivered = useCallback(() => {
+    if (deliveredTimer.current) return;
+    deliveredTimer.current = setTimeout(() => {
+      deliveredTimer.current = null;
+      void supabase.rpc("mark_conversations_delivered").then(() => undefined, () => undefined);
+    }, 3000);
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch: state is set when the request resolves
@@ -117,10 +137,10 @@ export function ActivityProvider({ userId, dnd, children }: { userId: string; dn
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` }, () => refresh())
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
         const m = payload.new as Tables<"messages">;
-        setMessageTick((t) => t + 1);
+        bumpTick();
         if (m.sender_id === userId) return;
         refresh();
-        void supabase.rpc("mark_conversations_delivered").then(() => undefined, () => undefined);
+        markDelivered();
         const viewing = live.current.pathname === `/chat/${m.conversation_id}`;
         if (m.kind === "user" && !viewing && !live.current.dnd && !muted.current.has(m.conversation_id)) playChime();
       })
@@ -141,7 +161,7 @@ export function ActivityProvider({ userId, dnd, children }: { userId: string; dn
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [refresh, userId]);
+  }, [bumpTick, markDelivered, refresh, userId]);
 
   const answer = useCallback(
     (media?: "audio" | "video") => {

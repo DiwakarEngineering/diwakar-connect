@@ -15,25 +15,26 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (isDemoMode()) return <DemoAppRoot>{children}</DemoAppRoot>;
 
   const supabase = await getSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/sign-in");
+  // Verified JWT claims (see lib/supabase/middleware.ts): no extra round trip
+  // to Supabase Auth when the project signs with asymmetric keys.
+  const { data: auth } = await supabase.auth.getClaims();
+  const userId = auth?.claims?.sub;
+  if (!userId) redirect("/sign-in");
 
-  const { data: profile } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
+  // One round trip for all three, instead of two after each other.
+  const [{ data: profile }, { data: roleRow }, { data: settings }] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
+    supabase.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
+    supabase.from("organization_settings").select("*").eq("id", true).maybeSingle(),
+  ]);
   if (!profile || profile.employment_status !== "active") {
     redirect(profile?.employment_status === "invited" ? "/accept-invite" : "/account-disabled");
   }
-
-  const [{ data: roleRow }, { data: settings }] = await Promise.all([
-    supabase.from("user_roles").select("role").eq("user_id", user.id).maybeSingle(),
-    supabase.from("organization_settings").select("*").eq("id", true).single(),
-  ]);
   if (!settings) redirect("/account-disabled");
 
   const session: SessionInfo = {
-    userId: user.id,
-    email: user.email ?? "",
+    userId,
+    email: typeof auth.claims.email === "string" ? auth.claims.email : "",
     profile,
     role: roleRow?.role ?? "employee",
     settings,

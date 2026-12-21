@@ -17,6 +17,11 @@
     }
   ],
   "observability": { "enabled": true },
+  // Run the Worker close to Supabase when that is faster than running it close
+  // to the visitor: each page load makes a few requests to Supabase, so when
+  // the database is far from the visitor this saves a long trip per request.
+  // Cloudflare measures and decides; static files are still served nearby.
+  "placement": { "mode": "smart" },
   // All variables and secrets (Supabase, LiveKit) are set in the Cloudflare
   // dashboard (Worker -> Settings -> Variables and Secrets), never here.
   // Without this, every `wrangler deploy` deletes dashboard text variables.
