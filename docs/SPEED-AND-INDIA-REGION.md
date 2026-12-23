@@ -44,25 +44,9 @@ in India: nothing to move. If LiveKit runs on your own server, that server must 
 
 ### Moving Supabase to Mumbai
 
-Supabase cannot change a project's region. Moving means a new project in Mumbai and copying
-everything across. Plan about half a day, out of working hours.
-
-1. Create a new project in **South Asia (Mumbai)**, on the same plan.
-2. Apply every file in `supabase/migrations` in order (`supabase link` then `supabase db push`).
-3. Copy the data, including sign-in accounts: `pg_dump --data-only` of the `public` and `auth`
-   schemas from the old database, then restore into the new one (Supabase's guide:
-   "Migrating within Supabase").
-4. Copy the files in Storage (bucket `attachments` and the others), keeping the same paths.
-5. In the new project, repeat the Auth settings: Site URL, redirect URLs, email (SMTP) and
-   templates, and turn on the same sign-in methods.
-6. Change the Supabase address and keys:
-   - Cloudflare Worker → Settings → Variables and Secrets (`SUPABASE_SERVICE_ROLE_KEY` and the
-     others);
-   - `.github/workflows/deploy-diwakarsolar.yml` (`NEXT_PUBLIC_SUPABASE_URL`,
-     `NEXT_PUBLIC_SUPABASE_ANON_KEY`);
-   - `mobile/app.json` (`supabaseUrl` and the key): the phone app needs a new build;
-   - the LiveKit webhook and the Suite's webhooks keep pointing at Connect, so they don't change.
-7. Everyone signs in again once. Keep the old project read-only for a week, then delete it.
+Connect's project is in Tokyo (ap-northeast-1). Supabase cannot change a project's region, so
+the move is a new free project in Mumbai and a full copy. Step-by-step guide, including the
+copy tool (`scripts/move-project.mjs`): **[MOVE-TO-MUMBAI.md](MOVE-TO-MUMBAI.md)**.
 
 ### JWT signing keys
 
