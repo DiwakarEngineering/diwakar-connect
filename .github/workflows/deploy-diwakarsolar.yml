@@ -29,9 +29,9 @@ jobs:
       # Public values (the same ones the mobile app ships with).
       # Set the repository variables SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY
       # (Settings → Secrets and variables → Actions → Variables) to point the
-      # site at another Supabase project, e.g. after the move to Mumbai.
-      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://vnirohyvgppeikjgjiot.supabase.co' }}
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_rVUIKjRe1lFAMC6T0CFBuw_egUqBew1' }}
+      # site at another Supabase project. Default: the Mumbai project (ap-south-1).
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://zxcslqgfeffamyjdkuky.supabase.co' }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_MWm_FpFYfG2RaSQjUQwbow_FeWb-O9_' }}
       NEXT_PUBLIC_SITE_URL: https://connect.diwakarsolar.com
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
