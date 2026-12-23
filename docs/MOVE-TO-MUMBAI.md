@@ -18,6 +18,34 @@ unavailable from step 5 to step 8.
 
 ---
 
+## Status (23 Dec 2026)
+
+Done through the Supabase connector, so most of the steps below are no longer needed:
+
+- Mumbai project **Diwakar-Connect-Mumbai** created (`zxcslqgfeffamyjdkuky`, ap-south-1, Free).
+  URL `https://zxcslqgfeffamyjdkuky.supabase.co`, publishable key
+  `sb_publishable_MWm_FpFYfG2RaSQjUQwbow_FeWb-O9_`.
+- All 18 migrations applied; structure checked identical to Tokyo.
+- Trial copy of all data and sign-in accounts: every table identical to Tokyo.
+- `mobile/app.json` points at Mumbai (version 1.4.4); build it, but hand it out only on the day.
+
+Left to do:
+
+1. Mumbai dashboard: Auth URL configuration, SMTP and email templates, sign-in providers
+   (step 2 below); check JWT Keys shows ECC (step B.4).
+2. On the day: stop the website (step 5), final data copy (done by Claude through the
+   connector, under a minute), copy the 5 attachment files (step 3 / below), switch the
+   website (step 7), check (step 8), hand out the phone app.
+
+The 5 files in the `attachments` bucket, to upload to the same folder paths in Mumbai if
+the `storage` step is not used:
+
+- `7e391d24-4765-499c-83d1-032753eeed9c/27935641-7ba0-528c-81e7-0b745d5edbef/` — 3 files
+- `dd77dc9e-a4f7-4c1b-b53b-f6c4d2ca2dd4/b339afcd-9709-5c5d-8fe5-c6f9f05fa73e/` — 1 file
+- `fe6d3fc3-d7d6-4ef2-8c3a-fa2736af7414/ca3b260b-f56d-5eba-8f90-85f752395a5e/` — 1 file
+
+---
+
 ## Before the day
 
 ### A. Make room for a second free project

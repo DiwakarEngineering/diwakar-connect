@@ -2,7 +2,7 @@
   "expo": {
     "name": "Diwakar Connect",
     "slug": "diwakar-connect",
-    "version": "1.4.3",
+    "version": "1.4.4",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "diwakarconnect",
@@ -119,8 +119,8 @@
       ]
     ],
     "extra": {
-      "supabaseUrl": "https://vnirohyvgppeikjgjiot.supabase.co",
-      "supabaseAnonKey": "sb_publishable_rVUIKjRe1lFAMC6T0CFBuw_egUqBew1",
+      "supabaseUrl": "https://zxcslqgfeffamyjdkuky.supabase.co",
+      "supabaseAnonKey": "sb_publishable_MWm_FpFYfG2RaSQjUQwbow_FeWb-O9_",
       "siteUrl": "https://connect.diwakarsolar.com"
     },
     "experiments": {
