@@ -61,7 +61,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** The server has confirmed the account since the app opened (until then it may show what was saved). */
   const confirmed = useRef(false);
 
+  /** Counts sign-in changes, so an answer that arrives after signing out (or suspension) is ignored. */
+  const latest = useRef(0);
+
   const load = useCallback(async (session: Session | null, reason?: string) => {
+    const number = ++latest.current;
     if (!session) {
       confirmed.current = false;
       forgetPerson();
@@ -77,6 +81,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       supabase.from("user_roles").select("role").eq("user_id", uid).maybeSingle(),
       supabase.from("organization_settings").select("*").eq("id", true).maybeSingle(),
     ]);
+    if (number !== latest.current) return;
     if (profile.error) {
       // Already on screen (opened without a connection): keep it, and check again when back online.
       setState((s) => (s.status === "ready" ? s : { status: "inactive", reason: "Couldn't load your profile. Check your connection and reopen the app." }));
@@ -105,8 +110,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [state]);
 
   useEffect(() => {
-    const check = () =>
+    const check = () => {
+      const number = latest.current;
       void supabase.auth.getSession().then(({ data, error }) => {
+        if (number !== latest.current) return; // signed in or out meanwhile
         // No connection to renew the sign-in: keep showing what was saved, and check again later.
         if (!data.session && error && isAuthRetryableFetchError(error)) {
           setState((s) => (s.status === "loading" ? { status: "signed-out" } : s));
@@ -114,9 +121,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
         void load(data.session);
       });
+    };
     check();
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT") {
+        latest.current++;
         confirmed.current = false;
         forgetPerson();
         setState({ status: "signed-out" });
@@ -141,6 +150,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles", filter: `id=eq.${userId}` }, (payload) => {
         const next = payload.new as Tables<"profiles">;
         if (next.employment_status !== "active") {
+          latest.current++;
           forgetPerson();
           setState({ status: "inactive", reason: INACTIVE[next.employment_status] ?? INACTIVE.deactivated! });
           return;

@@ -6,7 +6,7 @@ import type { Tables } from "@/lib/database.types";
 import { readCache, reuseRows, writeCache } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { newId, safeFileName } from "@/lib/storage";
-import { PAGE, liveMessages, loadLatestPage, loadOverview, messagesKey, metaKey, prepareConversation, selectMessages, supportsUpgrade, type MessageRow } from "./conversation-cache";
+import { PAGE, liveMessages, loadLatestPage, loadOverview, messagesKey, metaKey, prepareConversation, selectMessages, supportsUpgrade, type MessageRow, type Overview } from "./conversation-cache";
 
 export type Message = MessageRow & { pending?: boolean; failed?: boolean };
 export type Reaction = Tables<"message_reactions">;
@@ -29,6 +29,25 @@ export type Meta = {
   teamName: string | null;
 };
 
+/** The header data out of the overview answer. */
+export function metaFrom(o: Overview, me: string): Meta {
+  const memberIds = o.members.filter((x) => !x.left_at).map((x) => x.user_id);
+  const conv = o.conversation;
+  return {
+    id: conv.id,
+    kind: conv.kind,
+    title: conv.title ?? "",
+    otherUserId: conv.kind === "direct" ? (memberIds.find((id) => id !== me) ?? me) : null,
+    memberIds,
+    canPost: !!o.can_post,
+    canManage: !!o.can_manage_team,
+    clearedAt: o.user_state?.cleared_at ?? null,
+    channelName: o.channel?.name ?? null,
+    channelId: conv.kind === "channel" ? (conv.channel_id ?? null) : null,
+    teamName: o.team?.name ?? null,
+  };
+}
+
 /** Conversation header data: kind, members, posting rights (the database is authoritative). */
 export function useMeta(conversationId: string, me: string) {
   const [meta, setMetaState] = useState<Meta | null>(() => readCache<Meta>(metaKey(conversationId)) ?? null);
@@ -49,22 +68,8 @@ export function useMeta(conversationId: string, me: string) {
       if (!o || (o.conversation.kind === "channel" && !o.channel)) {
         return setError("This conversation isn't available. It may have been removed, or you're not a member.");
       }
-      const memberIds = o.members.filter((x) => !x.left_at).map((x) => x.user_id);
-      const conv = o.conversation;
       setError(null);
-      setMeta({
-        id: conv.id,
-        kind: conv.kind,
-        title: conv.title ?? "",
-        otherUserId: conv.kind === "direct" ? (memberIds.find((id) => id !== me) ?? me) : null,
-        memberIds,
-        canPost: !!o.can_post,
-        canManage: !!o.can_manage_team,
-        clearedAt: o.user_state?.cleared_at ?? null,
-        channelName: o.channel?.name ?? null,
-        channelId: conv.kind === "channel" ? (conv.channel_id ?? null) : null,
-        teamName: o.team?.name ?? null,
-      });
+      setMeta(metaFrom(o, me));
       return;
     }
     if (overview.error.code !== "PGRST202" && overview.error.code !== "42883") {
@@ -123,7 +128,7 @@ export function useMeta(conversationId: string, me: string) {
   return { meta, error, reload: load };
 }
 
-type Remembered = {
+export type Remembered = {
   messages: Map<string, Message>;
   reactions: Map<string, Reaction[]>;
   attachments: Map<string, Attachment[]>;

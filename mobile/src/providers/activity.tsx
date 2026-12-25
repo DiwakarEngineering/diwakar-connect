@@ -8,6 +8,7 @@ import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { playChime, startRingtone, stopRingtone } from "@/lib/sounds";
 import { noteLiveMessage } from "@/chat/conversation-cache";
+import { warmChats } from "@/chat/warm-chats";
 
 export type IncomingCall = {
   notificationId: string;
@@ -153,16 +154,28 @@ export function ActivityProvider({ userId, dnd, children }: { userId: string; dn
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch: state is set when the request resolves
-    void load().then(() => prepareChannelSettings(userId));
+    // Once the lists are up to date: the rest that will probably be opened next.
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const settle = () =>
+      void load().then(() => {
+        clearTimeout(later);
+        later = setTimeout(() => {
+          void prepareChannelSettings(userId);
+          void warmChats(userId);
+        }, 300);
+      });
+    settle();
     void supabase.rpc("mark_conversations_delivered").then(() => undefined, () => undefined);
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") {
-        void load();
+        settle();
         void supabase.rpc("mark_conversations_delivered").then(() => undefined, () => undefined);
       }
     });
-    return () => sub.remove();
+    return () => {
+      clearTimeout(later);
+      sub.remove();
+    };
   }, [load, userId]);
 
   const stopRinging = useCallback(() => {

@@ -18,8 +18,9 @@ export async function loadChannelSettings(userId: string): Promise<{ prefs: Chan
 export async function prepareChannelSettings(userId: string) {
   if (readCache("channel-prefs")) return;
   const { prefs, owned } = await loadChannelSettings(userId);
-  // Teams was opened meanwhile and loaded them itself.
+  // Teams was opened meanwhile and loaded them itself, or someone else signed in.
   if (readCache("channel-prefs") || !prefs) return;
+  if (readCache<{ userId: string }>("session")?.userId !== userId) return;
   writeCache("channel-prefs", prefs);
   if (owned) writeCache("managed-teams", owned);
 }

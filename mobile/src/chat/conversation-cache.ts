@@ -1,5 +1,5 @@
 import type { Tables } from "@/lib/database.types";
-import { dropCache, onSessionCacheCleared, readCache } from "@/lib/session-cache";
+import { dropCache, onSessionCacheCleared, readCache, writeCache } from "@/lib/session-cache";
 import { supabase } from "@/lib/supabase";
 
 /**
@@ -111,6 +111,10 @@ export function noteLiveMessage(message: MessageRow & { search?: unknown }) {
   delete clean.search;
   live = live.filter((l) => now - l.at < KEEP_LIVE_MS).slice(-199);
   live.push({ at: now, message: clean });
+  // A remembered chat that isn't open right now shows it too, as soon as it is opened.
+  const key = messagesKey(clean.conversation_id);
+  const remembered = readCache<{ messages: Map<string, MessageRow> }>(key);
+  if (remembered && !remembered.messages.has(clean.id)) writeCache(key, { ...remembered, messages: new Map(remembered.messages).set(clean.id, clean) });
 }
 export function liveMessages(conversationId: string): MessageRow[] {
   return live.filter((l) => l.message.conversation_id === conversationId).map((l) => l.message);
