@@ -38,6 +38,9 @@ export type MessageItemProps = {
   seenLabel?: string | null;
   /** Own messages in direct/group chats: delivery state. */
   receipt?: "sent" | "delivered" | "read" | null;
+  /** What the message marked in the attendance channel, e.g. "Present · 9:42 AM". */
+  attendance?: string;
+  attendanceLate?: boolean;
   onReply?: (message: Message) => void;
   onPin?: (message: Message, pinned: boolean) => void;
   onForward?: (message: Message) => void;
@@ -289,6 +292,13 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
           <span className="text-[11px] text-ink-400">Sending...</span>
         ) : receipt && !deleted ? (
           <ReceiptMark state={receipt} />
+        ) : null}
+
+        {props.attendance ? (
+          <div className={clsx("mt-0.5 flex items-center gap-1 text-xs font-semibold", props.attendanceLate ? "text-warning-700" : "text-success-700")}>
+            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            {props.attendance}
+          </div>
         ) : null}
 
         {grouped_reactions.size > 0 ? (

@@ -40,6 +40,8 @@ export const MessageRow = memo(function MessageRow({
   reactions,
   attachments,
   receipt,
+  attendance,
+  attendanceLate,
   card,
   entry,
   approval,
@@ -59,6 +61,9 @@ export const MessageRow = memo(function MessageRow({
   reactions: Reaction[];
   attachments: Attachment[];
   receipt: "sent" | "delivered" | "read" | null;
+  /** What the message marked in the attendance channel, e.g. "Present · 9:42 AM". */
+  attendance?: string;
+  attendanceLate?: boolean;
   card: MessageCard | undefined;
   entry: FormEntryRef | undefined;
   approval: Approval | undefined;
@@ -104,6 +109,8 @@ export const MessageRow = memo(function MessageRow({
         reactions={reactions}
         attachments={attachments}
         receipt={receipt}
+        attendance={attendance}
+        attendanceLate={attendanceLate}
         appName={m.sender_id ? undefined : card?.source}
         poll={inside}
         onLongPress={() => {
@@ -141,6 +148,8 @@ function Bubble({
   reactions,
   attachments,
   receipt,
+  attendance,
+  attendanceLate,
   poll,
   appName,
   onLongPress,
@@ -158,6 +167,8 @@ function Bubble({
   reactions: { user_id: string; emoji: string }[];
   attachments: Attachment[];
   receipt: "sent" | "delivered" | "read" | null;
+  attendance?: string;
+  attendanceLate?: boolean;
   poll?: ReactNode;
   appName?: string;
   onLongPress: () => void;
@@ -249,6 +260,7 @@ function Bubble({
             {receipt ? <Text style={{ color: receipt === "read" ? colors.brand600 : colors.ink400 }}>{receipt === "sent" ? "  ✓" : "  ✓✓"}</Text> : null}
           </Text>
         )}
+        {attendance ? <Text style={[st.attendance, attendanceLate && { color: colors.warning600 }]}>✓ {attendance}</Text> : null}
         {grouped_r.size ? (
           <View style={[st.reactions, own && { justifyContent: "flex-end" }]}>
             {Array.from(grouped_r.entries()).map(([emoji, count]) => (
@@ -285,6 +297,7 @@ const st = StyleSheet.create({
   bubbleOwn: { backgroundColor: colors.brand600, borderBottomRightRadius: 6 },
   bubbleOther: { backgroundColor: colors.ink100, borderBottomLeftRadius: 6 },
   body: { fontSize: 16, lineHeight: 22, color: colors.ink900 },
+  attendance: { fontSize: 12, fontWeight: "700", color: colors.success600, marginTop: 2, marginHorizontal: 4 },
   meta: { fontSize: 11, color: colors.ink400, marginTop: 3, marginHorizontal: 4 },
   quote: { borderLeftWidth: 3, borderLeftColor: colors.brand400, backgroundColor: colors.white, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, marginBottom: 6 },
   quoteName: { fontSize: 12, fontWeight: "700", color: colors.ink700 },

@@ -43,6 +43,8 @@ type Props = {
   cardFor?: (m: Message, attachments: Attachment[]) => ReactNode;
   /** The posting app's name for messages without a person as sender. */
   appNameFor?: (m: Message) => string | undefined;
+  /** The attendance a message marked, in the attendance channel. */
+  attendanceFor?: (messageId: string) => { label: string; late: boolean } | null;
 };
 
 export function MessageList(props: Props) {
@@ -174,6 +176,7 @@ export function MessageList(props: Props) {
               new Date(m.created_at).getTime() - new Date(prevMsg.created_at).getTime() < GROUP_WINDOW_MS;
             const parent = m.reply_to_id ? store.messages.get(m.reply_to_id) : undefined;
             const sender = m.sender_id ? people.get(m.sender_id) : undefined;
+            const mark = props.attendanceFor?.(id);
             const mentionNames = m.mentions.map((uid) => people.get(uid)?.display_name).filter((n): n is string => !!n);
             if (newDay || days.length === 0) days.push({ key: id, label: dayLabel(m.created_at), items: [] });
             days[days.length - 1]!.items.push(
@@ -199,6 +202,8 @@ export function MessageList(props: Props) {
                 highlighted={props.highlightedId === id}
                 seenLabel={props.seenLabelFor(m)}
                 receipt={props.receiptFor?.(m) ?? null}
+                attendance={mark?.label}
+                attendanceLate={mark?.late}
                 onReply={props.onReply}
                 onPin={props.onPin}
                 onForward={props.onForward}

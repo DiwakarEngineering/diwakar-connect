@@ -530,6 +530,42 @@ export type Database = {
         Args: { p_conversation_id: string };
         Returns: { message_id: string; form_id: string; edit_count: number; updated_at: string; updated_by: string | null }[];
       };
+      get_channel_attendance: { Args: { p_conversation_id: string; p_since?: string | null }; Returns: Json };
+      get_attendance_settings: {
+        Args: { p_conversation_id: string };
+        Returns: {
+          conversation_id: string;
+          enabled: boolean;
+          checkin_from: string;
+          present_until: string;
+          late_until: string;
+          checkout_enabled: boolean;
+          checkout_from: string;
+          checkout_until: string;
+          work_days: number[];
+          holidays: string[];
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        }[];
+      };
+      save_attendance_settings: {
+        Args: {
+          p_conversation_id: string;
+          p_enabled: boolean;
+          p_checkin_from: string;
+          p_present_until: string;
+          p_late_until: string;
+          p_checkout_enabled: boolean;
+          p_checkout_from: string;
+          p_checkout_until: string;
+          p_work_days: number[];
+          p_holidays: string[];
+        };
+        Returns: undefined;
+      };
+      attendance_register: { Args: { p_conversation_id: string; p_from: string; p_to: string }; Returns: Json };
+      correct_attendance: { Args: { p_conversation_id: string; p_user_id: string; p_day: string; p_status: string; p_note: string }; Returns: undefined };
       get_conversation_overview: { Args: { p_conversation: string }; Returns: Json };
       get_app_form_entry: {
         Args: { p_message_id: string };

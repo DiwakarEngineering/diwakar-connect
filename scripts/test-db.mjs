@@ -1325,6 +1325,166 @@ async function main() {
     assert(c.unread_count === 100 && ch.unread_count === 100, `got ${c.unread_count} / ${ch.unread_count}`);
   });
 
+  console.log("\nAttendance from chat");
+  {
+    const t = randomUUID();
+    await as(manager, ({ q }) => q("insert into public.teams (id, name, created_by) values ($1, 'Head Office', $2)", [t, manager]));
+    await as(manager, ({ q }) => q("insert into public.team_members (team_id, user_id) values ($1, $2), ($1, $3)", [t, alice, bob]));
+    const conv = (await rows("select c.id from public.conversations c join public.channels ch on ch.id = c.channel_id where ch.team_id = $1", [t]))[0].id;
+    const post = (user, body = "Good morning, reached office") =>
+      as(user, ({ one }) => one("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, $3) returning id", [conv, user, body]));
+    // Settings: 9:00, 10:15, 11:00, check-out 17:30 to 20:00, Monday to Saturday.
+    const save = (user, over = {}) => {
+      const v = { on: true, from: "09:00", present: "10:15", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: ["2026-12-25"], ...over };
+      return as(user, ({ q }) =>
+        q("select public.save_attendance_settings($1, $2, $3, $4, $5, $6, $7, $8, $9::smallint[], $10::date[])", [conv, v.on, v.from, v.present, v.late, v.out, v.outFrom, v.outUntil, v.days, v.holidays]),
+      );
+    };
+    // The same step the message trigger runs, at a chosen India time.
+    const mark = async (user, at, msg = null) =>
+      (await rows("select public.record_attendance($1, $2, $3, ($4::timestamp at time zone 'Asia/Kolkata')) as r", [conv, user, msg, at]))[0].r;
+    const record = async (user, day) => (await rows("select * from public.attendance_records where user_id = $1 and day = $2", [user, day]))[0];
+    const told = async (user) => (await rows("select count(*)::int as n from public.notifications where user_id = $1 and conversation_id = $2 and kind = 'system'", [user, conv]))[0].n;
+
+    await check("only an administrator turns attendance on; the team's owner then changes the rules, members can't", async () => {
+      await expectError(save(manager), /administrator can turn attendance on/);
+      await expectError(save(alice), /owners and administrators/);
+      await expectError(save(mallory), /owners and administrators/);
+      await save(admin);
+      await save(manager, { late: "10:45" });
+      await save(manager);
+      await expectError(save(manager, { present: "08:00" }), /in order/);
+      await expectError(save(manager, { outFrom: "10:30" }), /Check-out must start/);
+      await expectError(save(manager, { days: [] }), /working day/);
+      assert((await as(manager, ({ q }) => q("select * from public.get_attendance_settings($1)", [conv]))).length === 1, "owner reads the settings");
+      await expectError(as(alice, ({ q }) => q("select * from public.get_attendance_settings($1)", [conv])), /owners and administrators/);
+    });
+
+    await check("the time decides: present to 10:15, late to 11:00, one check-in a day", async () => {
+      assert((await mark(alice, "2026-12-07 09:42:10")) === "present", "9:42 is present");
+      assert((await mark(alice, "2026-12-07 10:40:00")) === "already", "second message counts for nothing");
+      assert((await mark(bob, "2026-12-07 10:15:59")) === "present", "10:15 still counts as present");
+      assert((await mark(bob, "2026-12-08 10:16:00")) === "late", "10:16 is late");
+      assert((await mark(alice, "2026-12-08 09:00:00")) === "present", "opens at 9:00");
+      assert((await mark(alice, "2026-12-09 11:00:30")) === "late", "11:00 still counts as late");
+      const r = await record(alice, "2026-12-07");
+      assert(r.status === "present" && new Date(r.check_in_at).toISOString() === "2026-12-07T04:12:10.000Z", `stored ${JSON.stringify(r)}`);
+    });
+
+    await check("outside the window nothing is marked and only that person is told, once", async () => {
+      const before = [await told(alice), await told(bob)];
+      assert((await mark(alice, "2026-12-10 08:59:59")) === "too_early", "8:59 is too early");
+      assert((await mark(alice, "2026-12-10 08:59:59")) === "too_early", "again");
+      assert((await mark(alice, "2026-12-10 11:01:00")) === "too_late", "11:01 is too late");
+      assert(!(await record(alice, "2026-12-10")), "no record");
+      assert((await told(alice)) - before[0] <= 3 && (await told(alice)) - before[0] >= 2 && (await told(bob)) === before[1], "told only alice");
+      const n = (await rows("select body from public.notifications where user_id = $1 and conversation_id = $2 and body like 'Check-in opens%' limit 1", [alice, conv]))[0];
+      assert(n.body === "Check-in opens at 9:00 AM. Please write again between 9:00 AM and 11:00 AM.", n.body);
+      assert((await mark(alice, "2026-12-10 09:30:00")) === "present", "writing again inside the window works");
+    });
+
+    await check("weekly offs and holidays are skipped", async () => {
+      assert((await mark(alice, "2026-12-13 09:30:00")) === "day_off", "Sunday");
+      assert((await mark(alice, "2026-12-25 09:30:00")) === "day_off", "holiday");
+    });
+
+    await check("check-out: the first message in its window, only after a check-in", async () => {
+      assert((await mark(alice, "2026-12-07 17:29:00")) === "already", "before the window");
+      assert((await mark(alice, "2026-12-07 18:15:10")) === "checked_out", "6:15 PM");
+      assert((await mark(alice, "2026-12-07 19:30:00")) === "already", "not moved later");
+      const r = await record(alice, "2026-12-07");
+      assert(new Date(r.check_out_at) - new Date(r.check_in_at) === (8 * 60 + 33) * 60_000, "8 h 33 min");
+      assert((await mark(bob, "2026-12-11 18:00:00")) === "too_late", "no check-in that day");
+      await save(manager, { out: false });
+      assert((await mark(bob, "2026-12-07 18:00:00")) === "already", "check-out switched off");
+      await save(manager);
+    });
+
+    await check("a real message marks the sender; editing or deleting it changes nothing; other channels don't count", async () => {
+      // Make "now" fall inside the window whatever time the tests run, every day of the week.
+      await db.query("update public.attendance_settings set checkin_from = '00:00', present_until = '23:59', late_until = '23:59', checkout_enabled = false, work_days = '{1,2,3,4,5,6,7}', holidays = '{}' where conversation_id = $1", [conv]);
+      const m = await post(alice);
+      const day = (await rows("select (now() at time zone 'Asia/Kolkata')::date::text as d"))[0].d;
+      let r = await record(alice, day);
+      assert(r?.status === "present" && r.check_in_message_id === m.id, `record: ${JSON.stringify(r)}`);
+      await as(alice, ({ q }) => q("update public.messages set body = 'changed' where id = $1", [m.id]));
+      await as(alice, ({ q }) => q("update public.messages set deleted_at = now() where id = $1", [m.id]));
+      r = await record(alice, day);
+      assert(r?.status === "present" && r.check_in_at, "record changed with the message");
+      await as(bob, ({ q }) => q("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, 'Present')", [dm, bob]));
+      assert(!(await record(bob, day)), "a direct chat marked attendance");
+      const seen = await as(alice, ({ one }) => one("select public.get_channel_attendance($1) as a", [conv]));
+      assert(seen.a.mine.status === "present" && seen.a.can_manage === false && seen.a.marks.some((x) => x.message_id === m.id && x.mark === "present"), JSON.stringify(seen.a));
+      const other = await as(alice, ({ one }) => one("select public.get_channel_attendance($1) as a", [dm]));
+      assert(other.a === null, "a chat without attendance answered");
+      const out = await as(mallory, ({ one }) => one("select public.get_channel_attendance($1) as a", [conv]));
+      assert(out.a === null, "outsider saw attendance");
+    });
+
+    await check("a fault in attendance never stops a message", async () => {
+      await db.query("alter table public.attendance_records add constraint attendance_test_fault check (status <> 'present') not valid");
+      const m = await post(bob);
+      assert(m.id, "message was not sent");
+      await db.query("alter table public.attendance_records drop constraint attendance_test_fault");
+    });
+
+    await check("nobody can write or read the records directly, or call the marking step", async () => {
+      await expectError(as(alice, ({ q }) => q("select * from public.attendance_records")), /permission denied/);
+      await expectError(as(alice, ({ q }) => q("insert into public.attendance_records (user_id, day, status) values ($1, '2026-12-12', 'present')", [alice])), /permission denied/);
+      await expectError(as(alice, ({ q }) => q("update public.attendance_settings set late_until = '23:00'")), /permission denied/);
+      await expectError(as(alice, ({ q }) => q("select public.record_attendance($1, $2, null, now())", [conv, alice])), /permission denied/);
+      await expectError(as(null, ({ q }) => q("select public.get_channel_attendance($1)", [conv]), { role: "anon" }), /permission denied/);
+    });
+
+    await check("the register and corrections are for the team's owners; corrections are logged and the person is told", async () => {
+      await db.query("update public.attendance_settings set work_days = '{1,2,3,4,5,6}', holidays = '{2026-12-25}' where conversation_id = $1", [conv]);
+      const register = async (user) => (await as(user, ({ one }) => one("select public.attendance_register($1, '2026-12-07', '2026-12-13') as r", [conv]))).r;
+      // Attendance started here on Tuesday 8 December; bob joined the company on Wednesday the 9th.
+      await db.query("update public.attendance_settings set created_at = '2026-12-08 08:00+05:30' where conversation_id = $1", [conv]);
+      await db.exec("alter table public.profiles disable trigger user");
+      const joined = await rows("select id, created_at from public.profiles");
+      await db.query("update public.profiles set created_at = case when id = $1 then '2026-12-09 12:00+05:30'::timestamptz else '2026-01-01'::timestamptz end", [bob]);
+      await expectError(register(alice), /owners and administrators/);
+      await expectError(register(mallory), /owners and administrators/);
+      const all = await register(manager);
+      assert(!all.some((r) => r.user_id === mallory), "outsider in the register");
+      for (const x of joined) await db.query("update public.profiles set created_at = $2 where id = $1", [x.id, x.created_at]);
+      await db.exec("alter table public.profiles enable trigger user");
+      const today = (await rows("select (now() at time zone 'Asia/Kolkata')::date::text as d"))[0].d;
+      if (today >= "2026-12-13") {
+        const off = (user) => all.filter((r) => r.user_id === user && r.day_off).map((r) => r.day.slice(8)).join();
+        assert(all.filter((r) => r.user_id === alice).length === 7, "one row per day");
+        assert(off(alice) === "07,13", `alice: ${off(alice)}`); // before the start, and Sunday
+        assert(off(bob) === "07,08,13", `bob: ${off(bob)}`);
+      }
+      const fix = (user, person, status, note = "Was at a site visit", day = "2026-12-11") =>
+        as(user, ({ q }) => q("select public.correct_attendance($1, $2, $3, $4, $5)", [conv, person, day, status, note]));
+      await expectError(fix(alice, alice, "present"), /owners and administrators/);
+      await expectError(fix(manager, mallory, "present"), /isn't in the attendance channel/);
+      await expectError(fix(manager, bob, "present", " "), /reason/);
+      await expectError(fix(manager, bob, "present", "x", "2999-01-01"), /earlier day/);
+      const n = await told(bob);
+      await fix(manager, bob, "present");
+      const r = await record(bob, "2026-12-11");
+      assert(r.status === "present" && r.corrected_by === manager && r.check_in_at === null, JSON.stringify(r));
+      assert((await told(bob)) === n + 1, "bob was not told");
+      const log = (await rows("select metadata from public.audit_logs where action = 'attendance.corrected' and target_id = $1", [bob]))[0];
+      assert(log.metadata.from === "not marked" && log.metadata.to === "present", JSON.stringify(log));
+      // The mark on the message stays what it was when HR changes the day.
+      await fix(manager, bob, "leave", "Approved leave", "2026-12-08");
+      const b = await record(bob, "2026-12-08");
+      assert(b.status === "leave" && b.check_in_status === "late", JSON.stringify(b));
+    });
+
+    await check("an owner can switch attendance off but only an administrator switches it on again", async () => {
+      await save(manager, { on: false });
+      assert((await as(alice, ({ one }) => one("select public.get_channel_attendance($1) as a", [conv]))).a === null, "still on");
+      assert((await mark(alice, "2026-12-14 09:30:00")) === null, "still marking");
+      await expectError(save(manager), /administrator can turn attendance on/);
+      await save(admin);
+    });
+  }
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     process.exitCode = 1;

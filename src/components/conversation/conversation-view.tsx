@@ -33,6 +33,8 @@ import { TableCardView } from "@/components/cards/table-card";
 import { getFormEntry, useChannelForms, useFormEntries, type ChannelForm } from "@/components/forms/use-channel-forms";
 import type { FormValues } from "@/lib/app-forms";
 import { FormsBar } from "@/components/forms/forms-bar";
+import { AttendanceBar } from "@/components/attendance/attendance-bar";
+import { useChannelAttendance } from "@/components/attendance/use-channel-attendance";
 
 // Panels and dialogs aren't needed to read or send a message, so their code comes
 // after the chat is on screen (when the browser is idle, or at the first click).
@@ -47,6 +49,7 @@ const loaders = {
   approval: () => import("@/components/approvals/approval-dialog").then((m) => m.ApprovalDialog),
   poll: () => import("@/components/polls/poll-dialog").then((m) => m.PollDialog),
   form: () => import("@/components/forms/app-form-dialog").then((m) => m.AppFormDialog),
+  attendance: () => import("@/components/attendance/attendance-dialog").then((m) => m.AttendanceDialog),
 };
 const ThreadPanel = dynamic(loaders.thread, { ssr: false });
 const MembersPanel = dynamic(loaders.members, { ssr: false });
@@ -58,6 +61,7 @@ const AddPeopleDialog = dynamic(loaders.addPeople, { ssr: false });
 const ApprovalDialog = dynamic(loaders.approval, { ssr: false });
 const PollDialog = dynamic(loaders.poll, { ssr: false });
 const AppFormDialog = dynamic(loaders.form, { ssr: false });
+const AttendanceDialog = dynamic(loaders.attendance, { ssr: false });
 
 type Panel =
   | { type: "thread"; rootId: string }
@@ -212,6 +216,17 @@ function ReadyConversation({
   // Channel forms (e.g. the Diwakar Suite daily generation form): the bar above the messages and the "+" menu.
   const channelForms = useChannelForms(meta.id, meta.kind === "channel");
   const [fillingForm, setFillingForm] = useState<ChannelForm | null>(null);
+  // Attendance from chat: my day above the messages, and a mark on each message that counted.
+  const newestSaved = useMemo(() => {
+    for (let i = api.store.timeline.length - 1; i >= 0; i--) {
+      const m = api.store.messages.get(api.store.timeline[i]!);
+      if (m && !m.pending && !m.failed) return m.id;
+    }
+    return undefined;
+  }, [api.store.messages, api.store.timeline]);
+  const oldestAt = api.store.timeline.length ? api.store.messages.get(api.store.timeline[0]!)?.created_at : undefined;
+  const attendance = useChannelAttendance(meta.id, meta.kind === "channel", newestSaved, oldestAt);
+  const [registerOpen, setRegisterOpen] = useState(false);
   // A daily report pasted in the message box, to fill the form from.
   const [pastedReport, setPastedReport] = useState<string | null>(null);
   // Correcting an entry in Connect: the posts the viewer may edit, and the one being edited.
@@ -496,8 +511,17 @@ function ReadyConversation({
             }}
           />
         ) : null}
+        {attendance.view ? (
+          <AttendanceBar
+            view={attendance.view}
+            canPost={meta.canPost}
+            onMark={(action) => api.send({ body: action === "in" ? "Present" : "Leaving for the day", mentions: [], replyToId: null, files: [] })}
+            onOpenRegister={attendance.attendance?.can_manage ? () => setRegisterOpen(true) : undefined}
+          />
+        ) : null}
         <MessageList
           api={api}
+          attendanceFor={attendance.attendance ? attendance.markFor : undefined}
           people={people}
           me={me}
           permissions={permissions}
@@ -571,6 +595,17 @@ function ReadyConversation({
             initialKind={creating ?? "general"}
             maxAttachmentMb={settings.max_attachment_mb}
             onCreated={() => void approvals.reload()}
+          />
+        </WhenOpened>
+        <WhenOpened open={registerOpen}>
+          <AttendanceDialog
+            open={registerOpen}
+            onClose={() => {
+              setRegisterOpen(false);
+              void attendance.reload();
+            }}
+            conversationId={meta.id}
+            channelName={meta.title}
           />
         </WhenOpened>
         <WhenOpened open={pollOpen}>
