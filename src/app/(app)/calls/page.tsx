@@ -17,6 +17,7 @@ import { PeoplePicker, type PickedPerson } from "@/components/people-picker";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
 import { useCallConfig } from "@/components/calls/use-call-config";
+import { useCachedState } from "@/lib/session-cache";
 import { useConversationTitles } from "@/components/calls/use-conversation-titles";
 import { MeetingsCalendar } from "@/components/meetings/meetings-calendar";
 import { NewMeetingMenu } from "@/components/meetings/new-meeting-menu";
@@ -29,12 +30,12 @@ export default function CallsPage() {
   const { push } = useToast();
   const config = useCallConfig();
   const titles = useConversationTitles();
-  const [calls, setCalls] = useState<CallRow[] | null>(null);
+  const [calls, setCalls] = useCachedState<CallRow[] | null>("calls", null);
   const [error, setError] = useState<string | null>(null);
   const [startOpen, setStartOpen] = useState<"audio" | "video" | null>(null);
   const [picked, setPicked] = useState<PickedPerson[]>([]);
   const [starting, setStarting] = useState(false);
-  const [canSchedule, setCanSchedule] = useState(false);
+  const [canSchedule, setCanSchedule] = useCachedState("can-schedule", false);
   const [historyEditable, setHistoryEditable] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -61,11 +62,11 @@ export default function CallsPage() {
     for (const p of parts ?? []) counts.set(p.call_id, (counts.get(p.call_id) ?? new Set()).add(p.user_id));
     setError(null);
     setCalls(data.map((c) => ({ ...c, participantCount: counts.get(c.id)?.size ?? 0 })));
-  }, [supabase]);
+  }, [setCalls, supabase]);
 
   useEffect(() => {
     void supabase.rpc("can_schedule_meetings").then(({ data }) => setCanSchedule(!!data));
-  }, [supabase]);
+  }, [setCanSchedule, supabase]);
 
   useEffect(() => {
     void load();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
@@ -18,7 +18,9 @@ import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/states";
 import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById, type Person } from "@/components/providers/people-provider";
-import { useActivity } from "@/components/providers/activity-provider";
+import { useActivity, useActivityActions } from "@/components/providers/activity-provider";
+import { useOpenConversation } from "@/components/conversation/use-open-conversation";
+import { useCachedState } from "@/lib/session-cache";
 import { NotificationItem, notificationHref } from "@/components/notifications/notification-item";
 import { useChannelHrefs } from "@/components/notifications/use-channel-hrefs";
 
@@ -47,59 +49,70 @@ export function ConversationList() {
   const [toDelete, setToDelete] = useState<Row | null>(null);
   const [deleting, setDeleting] = useState(false);
   const { session } = useSession();
-  const { messageTick, version, refresh: refreshActivity } = useActivity();
+  // The list itself comes from the app-wide activity data: already there when this opens.
+  const { chats, listError, version, notificationTick } = useActivity();
+  const { refresh: refreshActivity, reload } = useActivityActions();
+  const openLink = useOpenConversation();
   const { push } = useToast();
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [mentions, setMentions] = useState<Tables<"notifications">[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [found, setFound] = useState<{ search: string; rows: Row[] } | null>(null);
+  const [mentions, setMentions] = useCachedState<Tables<"notifications">[] | null>("mentions", null);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const channelHrefs = useChannelHrefs();
   const supabase = getSupabaseBrowserClient();
 
-  const load = useCallback(async () => {
-    const [convs, mention] = await Promise.all([
-      supabase.rpc("list_my_conversations", {
-        p_unread_only: filter === "unread",
-        p_search: search.trim() || null,
-        p_limit: 300,
-      }),
-      supabase
+  useEffect(() => {
+    // Changes often come in bursts (e.g. "mark all as read"): one reload for each burst.
+    const handle = window.setTimeout(async () => {
+      const { data } = await supabase
         .from("notifications")
         .select("*")
         .eq("user_id", session.userId)
         .eq("kind", "mention")
         .order("created_at", { ascending: false })
-        .limit(50),
-    ]);
-    if (convs.error) {
-      setError(friendlyError(convs.error, "Couldn't load chats."));
-      return;
-    }
-    setError(null);
-    setRows(convs.data ?? []);
-    setMentions(mention.data ?? []);
-  }, [filter, search, session.userId, supabase]);
-
-  useEffect(() => {
-    const handle = window.setTimeout(() => void load(), search ? 250 : 0);
+        .limit(50);
+      if (data) setMentions(data);
+    }, notificationTick ? 300 : 0);
     return () => window.clearTimeout(handle);
-    // Not on every route change: opening a chat marks it read and refreshes
-    // activity, which bumps `version`.
-  }, [load, search, messageTick, version]);
+  }, [notificationTick, session.userId, setMentions, supabase]);
+
+  // Searching shows matches from the loaded list at once; the server adds the rest
+  // (hidden chats) a moment later.
+  const q = search.trim();
+  useEffect(() => {
+    if (!q) return;
+    let live = true;
+    const handle = window.setTimeout(async () => {
+      const { data } = await supabase.rpc("list_my_conversations", { p_unread_only: false, p_search: q, p_limit: 300 });
+      if (live && data) setFound({ search: q, rows: data });
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(handle);
+    };
+  }, [q, supabase, version]);
+
+  const rows = useMemo(() => {
+    if (!q) return chats;
+    if (found?.search === q) return found.rows;
+    const needle = q.toLowerCase();
+    return chats?.filter((r) => r.title.toLowerCase().includes(needle) || (r.team_name ?? "").toLowerCase().includes(needle)) ?? null;
+  }, [chats, found, q]);
+  const error = chats === null ? listError : null;
 
   const people = usePeopleById((rows ?? []).flatMap((r) => [r.other_user_id, r.last_sender_id]));
 
   const visible = useMemo(() => {
     const all = rows ?? [];
+    if (filter === "unread") return all.filter((r) => r.unread_count > 0);
     if (filter === "chats") return all.filter((r) => r.kind !== "channel");
     if (filter === "channels") return all.filter((r) => r.kind === "channel");
-    if (filter === "all" && !search.trim()) {
+    if (filter === "all" && !q) {
       // Keep the default view focused: channels only once they have activity or are pinned/favourite.
       return all.filter((r) => r.kind !== "channel" || r.unread_count > 0 || r.is_pinned || r.is_favorite || r.last_message_preview);
     }
     return all;
-  }, [filter, rows, search]);
+  }, [filter, q, rows]);
 
   const sectioned = filter === "all" && !search.trim();
   const favorites = sectioned ? visible.filter((r) => r.is_favorite) : [];
@@ -112,14 +125,12 @@ export function ConversationList() {
       push({ tone: "error", title: "Couldn't update chat", description: friendlyError(prefError) });
       return;
     }
-    void load();
-    refreshActivity();
+    void reload();
   }
 
   async function markRead(row: Row) {
     await supabase.rpc("mark_conversation_read", { p_conversation_id: row.conversation_id });
-    void load();
-    refreshActivity();
+    void reload();
   }
 
   // The new options need 20261123000100_chat_options.sql; say so plainly if it isn't applied yet.
@@ -135,8 +146,7 @@ export function ConversationList() {
   const after = (row: Row, leave: boolean) => {
     // Leave the conversation if it's open (an open chat is marked read straight away).
     if (leave && pathname === rowHref(row)) router.push("/chat");
-    void load();
-    refreshActivity();
+    void reload();
   };
 
   async function markUnread(row: Row) {
@@ -188,6 +198,24 @@ export function ConversationList() {
     }
   }
 
+  // Stable handlers (they call the latest versions), so only rows that changed are redrawn.
+  const latest = useRef({ setPref, markRead, markUnread, hide, copyLink, popOut });
+  useEffect(() => {
+    latest.current = { setPref, markRead, markUnread, hide, copyLink, popOut };
+  });
+  const actions = useMemo<RowActions>(
+    () => ({
+      onPref: (row, patch) => void latest.current.setPref(row, patch),
+      onMarkRead: (row) => void latest.current.markRead(row),
+      onMarkUnread: (row) => void latest.current.markUnread(row),
+      onHide: (row) => void latest.current.hide(row),
+      onDelete: setToDelete,
+      onCopyLink: (row) => latest.current.copyLink(row),
+      onPopOut: (row) => latest.current.popOut(row),
+    }),
+    [],
+  );
+
   const renderRows = (list: Row[]) =>
     list.map((row) => (
       <ConversationRow
@@ -195,14 +223,10 @@ export function ConversationList() {
         row={row}
         active={pathname === rowHref(row)}
         me={session.userId}
-        people={people}
-        onPref={(patch) => void setPref(row, patch)}
-        onMarkRead={() => void markRead(row)}
-        onMarkUnread={() => void markUnread(row)}
-        onHide={() => void hide(row)}
-        onDelete={() => setToDelete(row)}
-        onCopyLink={() => copyLink(row)}
-        onPopOut={() => popOut(row)}
+        other={row.other_user_id ? people.get(row.other_user_id) : undefined}
+        lastSender={row.last_sender_id ? people.get(row.last_sender_id)?.display_name?.split(" ")[0] : undefined}
+        openLink={openLink}
+        actions={actions}
       />
     ));
 
@@ -268,7 +292,7 @@ export function ConversationList() {
         </button>
 
         {error ? (
-          <ErrorState message={error} onRetry={() => void load()} />
+          <ErrorState message={error} onRetry={() => void reload()} />
         ) : filter === "mentions" ? (
           mentions === null ? (
             <SkeletonRows rows={5} />
@@ -355,37 +379,34 @@ export function ConversationList() {
   );
 }
 
-function ConversationRow({
+type RowActions = {
+  onPref: (row: Row, patch: { p_is_pinned?: boolean; p_is_muted?: boolean; p_is_favorite?: boolean }) => void;
+  onMarkRead: (row: Row) => void;
+  onMarkUnread: (row: Row) => void;
+  onHide: (row: Row) => void;
+  onDelete: (row: Row) => void;
+  onCopyLink: (row: Row) => void;
+  onPopOut: (row: Row) => void;
+};
+
+const ConversationRow = memo(function ConversationRow({
   row,
   active,
   me,
-  people,
-  onPref,
-  onMarkRead,
-  onMarkUnread,
-  onHide,
-  onDelete,
-  onCopyLink,
-  onPopOut,
+  other,
+  lastSender,
+  openLink,
+  actions,
 }: {
   row: Row;
   active: boolean;
   me: string;
-  people: Map<string, Person>;
-  onPref: (patch: { p_is_pinned?: boolean; p_is_muted?: boolean; p_is_favorite?: boolean }) => void;
-  onMarkRead: () => void;
-  onMarkUnread: () => void;
-  onHide: () => void;
-  onDelete: () => void;
-  onCopyLink: () => void;
-  onPopOut: () => void;
+  other: Person | undefined;
+  lastSender: string | undefined;
+  openLink: ReturnType<typeof useOpenConversation>;
+  actions: RowActions;
 }) {
-  const other = row.other_user_id ? people.get(row.other_user_id) : undefined;
-  const sender = row.last_sender_id
-    ? row.last_sender_id === me
-      ? "You"
-      : people.get(row.last_sender_id)?.display_name?.split(" ")[0]
-    : undefined;
+  const sender = row.last_sender_id === me ? "You" : lastSender;
   const preview =
     row.last_message_preview === null
       ? row.kind === "channel"
@@ -406,6 +427,8 @@ function ConversationRow({
     <li className="group relative">
       <Link
         href={rowHref(row)}
+        prefetch={false}
+        {...openLink(rowHref(row), row.conversation_id)}
         aria-current={active ? "page" : undefined}
         className={clsx(
           "flex items-center gap-3 px-4 py-2.5 pr-12 transition-colors",
@@ -453,32 +476,32 @@ function ConversationRow({
           trigger={<MoreHorizontal className="h-4 w-4" aria-hidden="true" />}
           triggerClassName="flex h-8 w-8 items-center justify-center rounded-lg text-ink-500 hover:bg-ink-100"
           items={[
-            { label: "Pop out chat", icon: <SquareArrowOutUpRight className="h-4 w-4" aria-hidden="true" />, onSelect: onPopOut },
+            { label: "Pop out chat", icon: <SquareArrowOutUpRight className="h-4 w-4" aria-hidden="true" />, onSelect: () => actions.onPopOut(row) },
             { type: "separator" },
             unread
-              ? { label: "Mark as read", icon: <CheckCheck className="h-4 w-4" aria-hidden="true" />, onSelect: onMarkRead }
-              : { label: "Mark as unread", icon: <MailWarning className="h-4 w-4" aria-hidden="true" />, onSelect: onMarkUnread },
+              ? { label: "Mark as read", icon: <CheckCheck className="h-4 w-4" aria-hidden="true" />, onSelect: () => actions.onMarkRead(row) }
+              : { label: "Mark as unread", icon: <MailWarning className="h-4 w-4" aria-hidden="true" />, onSelect: () => actions.onMarkUnread(row) },
             {
               label: row.is_pinned ? "Unpin" : "Pin",
               icon: row.is_pinned ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />,
-              onSelect: () => onPref({ p_is_pinned: !row.is_pinned }),
+              onSelect: () => actions.onPref(row, { p_is_pinned: !row.is_pinned }),
             },
             {
               label: row.is_muted ? "Unmute" : "Mute",
               icon: row.is_muted ? <Bell className="h-4 w-4" aria-hidden="true" /> : <BellOff className="h-4 w-4" aria-hidden="true" />,
-              onSelect: () => onPref({ p_is_muted: !row.is_muted }),
+              onSelect: () => actions.onPref(row, { p_is_muted: !row.is_muted }),
             },
             {
               label: row.is_favorite ? "Remove from favorites" : "Add to favorites",
               icon: row.is_favorite ? <StarOff className="h-4 w-4" aria-hidden="true" /> : <Star className="h-4 w-4" aria-hidden="true" />,
-              onSelect: () => onPref({ p_is_favorite: !row.is_favorite }),
+              onSelect: () => actions.onPref(row, { p_is_favorite: !row.is_favorite }),
             },
-            { label: "Get link to chat", icon: <Link2 className="h-4 w-4" aria-hidden="true" />, onSelect: onCopyLink },
+            { label: "Get link to chat", icon: <Link2 className="h-4 w-4" aria-hidden="true" />, onSelect: () => actions.onCopyLink(row) },
             ...(row.kind !== "channel"
               ? ([
-                  { label: "Hide", icon: <EyeOff className="h-4 w-4" aria-hidden="true" />, onSelect: onHide },
+                  { label: "Hide", icon: <EyeOff className="h-4 w-4" aria-hidden="true" />, onSelect: () => actions.onHide(row) },
                   { type: "separator" },
-                  { label: "Delete chat", icon: <Trash2 className="h-4 w-4" aria-hidden="true" />, danger: true, onSelect: onDelete },
+                  { label: "Delete chat", icon: <Trash2 className="h-4 w-4" aria-hidden="true" />, danger: true, onSelect: () => actions.onDelete(row) },
                 ] as const)
               : []),
           ]}
@@ -486,5 +509,4 @@ function ConversationRow({
       </div>
     </li>
   );
-}
-
+});

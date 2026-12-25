@@ -597,6 +597,16 @@ class DemoBucket {
     }
   }
 
+  async createSignedUrls(paths: string[]) {
+    const data = await Promise.all(
+      paths.map(async (path) => {
+        const { data: one, error } = await this.createSignedUrl(path);
+        return { path, signedUrl: one?.signedUrl ?? "", error: error?.message ?? null };
+      }),
+    );
+    return { data, error: null };
+  }
+
   async remove(paths: string[]) {
     try {
       const removed = await this.client.run((tx) =>

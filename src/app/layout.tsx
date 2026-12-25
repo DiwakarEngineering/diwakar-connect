@@ -4,7 +4,7 @@ import "./globals.css";
 import { connection } from "next/server";
 import { ServiceWorkerRegistration } from "@/components/providers/service-worker";
 import { ToastProvider } from "@/components/ui/toast";
-import { getPublicEnv, PUBLIC_ENV_META } from "@/lib/env";
+import { getPublicEnv, isDemoMode, PUBLIC_ENV_META } from "@/lib/env";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
@@ -33,6 +33,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <head>
         {/* Public values only (URL, publishable/anon key, site URL). */}
         {publicEnv && <meta name={PUBLIC_ENV_META} content={JSON.stringify(publicEnv)} />}
+        {/* Open the connection to the database API while the page's scripts are still loading. */}
+        {publicEnv && !isDemoMode() && <link rel="preconnect" href={new URL(publicEnv.supabaseUrl).origin} crossOrigin="anonymous" />}
       </head>
       <body className="min-h-dvh font-sans">
         <a

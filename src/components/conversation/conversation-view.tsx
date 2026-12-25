@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { MessageSquareOff, PencilLine } from "lucide-react";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
-import { useActivity } from "@/components/providers/activity-provider";
+import { useActivityActions } from "@/components/providers/activity-provider";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/field";
@@ -13,6 +14,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useToast } from "@/components/ui/toast";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
+import { useCachedState } from "@/lib/session-cache";
 import { callsAvailable, useActiveCall, useCallConfig } from "@/components/calls/use-call-config";
 import { useConversationMeta } from "./use-conversation-meta";
 import { useMessages } from "./use-messages";
@@ -20,26 +22,42 @@ import { useTyping } from "./use-typing";
 import { ConversationHeader } from "./conversation-header";
 import { MessageList, type MessagePermissions } from "./message-list";
 import { Composer } from "./composer";
-import { ThreadPanel } from "./thread-panel";
-import { MembersPanel } from "./members-panel";
-import { SearchPanel } from "./search-panel";
-import { FilesPanel } from "./files-panel";
-import { PinnedPanel } from "./pinned-panel";
-import { ForwardDialog } from "./forward-dialog";
-import { AddPeopleDialog } from "./add-people-dialog";
+import { loadWhenIdle, WhenOpened } from "@/components/ui/lazy";
 import type { Attachment, ConversationMeta, Message } from "./types";
 import { useConversationApprovals, type ApprovalKind } from "@/components/approvals/approvals";
 import { ApprovalCard } from "@/components/approvals/approval-card";
-import { ApprovalDialog } from "@/components/approvals/approval-dialog";
 import { useConversationPolls } from "@/components/polls/polls";
 import { PollCard } from "@/components/polls/poll-card";
-import { PollDialog } from "@/components/polls/poll-dialog";
 import { useMessageCards } from "@/components/cards/message-cards";
 import { TableCardView } from "@/components/cards/table-card";
 import { getFormEntry, useChannelForms, useFormEntries, type ChannelForm } from "@/components/forms/use-channel-forms";
-import { AppFormDialog } from "@/components/forms/app-form-dialog";
 import type { FormValues } from "@/lib/app-forms";
 import { FormsBar } from "@/components/forms/forms-bar";
+
+// Panels and dialogs aren't needed to read or send a message, so their code comes
+// after the chat is on screen (when the browser is idle, or at the first click).
+const loaders = {
+  thread: () => import("./thread-panel").then((m) => m.ThreadPanel),
+  members: () => import("./members-panel").then((m) => m.MembersPanel),
+  search: () => import("./search-panel").then((m) => m.SearchPanel),
+  files: () => import("./files-panel").then((m) => m.FilesPanel),
+  pinned: () => import("./pinned-panel").then((m) => m.PinnedPanel),
+  forward: () => import("./forward-dialog").then((m) => m.ForwardDialog),
+  addPeople: () => import("./add-people-dialog").then((m) => m.AddPeopleDialog),
+  approval: () => import("@/components/approvals/approval-dialog").then((m) => m.ApprovalDialog),
+  poll: () => import("@/components/polls/poll-dialog").then((m) => m.PollDialog),
+  form: () => import("@/components/forms/app-form-dialog").then((m) => m.AppFormDialog),
+};
+const ThreadPanel = dynamic(loaders.thread, { ssr: false });
+const MembersPanel = dynamic(loaders.members, { ssr: false });
+const SearchPanel = dynamic(loaders.search, { ssr: false });
+const FilesPanel = dynamic(loaders.files, { ssr: false });
+const PinnedPanel = dynamic(loaders.pinned, { ssr: false });
+const ForwardDialog = dynamic(loaders.forward, { ssr: false });
+const AddPeopleDialog = dynamic(loaders.addPeople, { ssr: false });
+const ApprovalDialog = dynamic(loaders.approval, { ssr: false });
+const PollDialog = dynamic(loaders.poll, { ssr: false });
+const AppFormDialog = dynamic(loaders.form, { ssr: false });
 
 type Panel =
   | { type: "thread"; rootId: string }
@@ -49,9 +67,14 @@ type Panel =
   | { type: "pinned" }
   | null;
 type Receipt = { read: string | null; delivered: string | null };
+const NO_RECEIPTS = new Map<string, Receipt>();
 
 /** A full conversation (direct, group or channel): header, history, composer and side panels. */
-export function ConversationView({ conversationId, backHref }: { conversationId: string; backHref: string }) {
+export function ConversationView(props: { conversationId: string; backHref: string }) {
+  return <OpenConversation key={props.conversationId} {...props} />;
+}
+
+function OpenConversation({ conversationId, backHref }: { conversationId: string; backHref: string }) {
   const { state, reload: reloadMeta, patch } = useConversationMeta(conversationId);
 
   if (state.status === "loading") return <LoadingState label="Opening conversation" className="h-full" />;
@@ -82,10 +105,12 @@ function ReadyConversation({
 }) {
   const router = useRouter();
   const { session, isAdmin } = useSession();
-  const { refresh: refreshActivity } = useActivity();
+  const { refresh: refreshActivity, showAsRead } = useActivityActions();
   const { push } = useToast();
   const me = session.userId;
   const api = useMessages(meta.id, meta.clearedAt);
+  // These stay the same from one message to the next, so rows aren't redrawn for them.
+  const { edit, toggleReaction, setPinned } = api;
   const { typingUserIds, notifyTyping, notifyStopped } = useTyping(meta.id, me);
   const callConfig = useCallConfig();
   const activeCall = useActiveCall(meta.id);
@@ -98,7 +123,7 @@ function ReadyConversation({
   const [clearing, setClearing] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState(meta.groupTitle ?? "");
-  const [receipts, setReceipts] = useState<Map<string, Receipt>>(new Map());
+  const [receipts, setReceipts] = useCachedState<Map<string, Receipt>>(`receipts:${meta.id}`, NO_RECEIPTS);
   const [forwarding, setForwarding] = useState<Message | null>(null);
   const [addPeopleOpen, setAddPeopleOpen] = useState(false);
   const supabase = getSupabaseBrowserClient();
@@ -121,22 +146,29 @@ function ReadyConversation({
     const mark = () => {
       if (document.visibilityState !== "visible") return;
       if (markTimer.current !== null) window.clearTimeout(markTimer.current);
+      // The badges clear at once; the server is told a moment later.
+      const settled = showAsRead(meta.id);
       markTimer.current = window.setTimeout(async () => {
         await supabase.rpc("mark_conversation_read", { p_conversation_id: meta.id });
+        settled();
         refreshActivity();
       }, 600);
     };
     mark();
     document.addEventListener("visibilitychange", mark);
     return () => document.removeEventListener("visibilitychange", mark);
-  }, [lastId, meta.id, refreshActivity, supabase]);
+  }, [lastId, meta.id, refreshActivity, showAsRead, supabase]);
 
   // "Seen" markers for direct and group chats.
   const loadReceipts = useCallback(async () => {
     if (meta.kind === "channel") return;
     const { data } = await supabase.rpc("get_message_receipts", { p_conversation_id: meta.id });
-    setReceipts(new Map((data ?? []).map((r) => [r.user_id, { read: r.last_read_at, delivered: r.last_delivered_at }])));
-  }, [meta.id, meta.kind, supabase]);
+    if (!data) return;
+    setReceipts((prev) => {
+      const same = prev.size === data.length && data.every((r) => prev.get(r.user_id)?.read === r.last_read_at && prev.get(r.user_id)?.delivered === r.last_delivered_at);
+      return same ? prev : new Map(data.map((r) => [r.user_id, { read: r.last_read_at, delivered: r.last_delivered_at }]));
+    });
+  }, [meta.id, meta.kind, setReceipts, supabase]);
   useEffect(() => {
     void loadReceipts();
     const id = window.setInterval(() => {
@@ -248,17 +280,7 @@ function ReadyConversation({
   // --- Permissions (mirrors database rules; the database is authoritative) ---
   const settings = session.settings;
   // Team owners can delete posts made by other apps (e.g. the Diwakar Suite report) in their channels.
-  const [canManageApps, setCanManageApps] = useState(false);
-  useEffect(() => {
-    if (meta.kind !== "channel") return;
-    let live = true;
-    void supabase
-      .rpc("can_manage_webhooks", { p_conversation_id: meta.id })
-      .then(({ data }) => live && setCanManageApps(!!data));
-    return () => {
-      live = false;
-    };
-  }, [meta.id, meta.kind, supabase]);
+  const canManageApps = meta.kind === "channel" && meta.canManage;
   const permissions = useMemo<MessagePermissions>(
     () => ({
       canEdit: (m) =>
@@ -298,6 +320,8 @@ function ReadyConversation({
     return "Several people are typing...";
   }, [people, typingUserIds]);
 
+  useEffect(() => loadWhenIdle(Object.values(loaders)), []);
+
   // --- Actions --------------------------------------------------------------
   const onSaveEdit = useCallback(
     async (m: Message, body: string) => {
@@ -306,23 +330,23 @@ function ReadyConversation({
         return !!name && body.includes(`@${name}`);
       });
       try {
-        await api.edit(m.id, body, mentions);
+        await edit(m.id, body, mentions);
         return true;
       } catch (e) {
         push({ tone: "error", title: "Couldn't edit message", description: e instanceof Error ? e.message : undefined });
         return false;
       }
     },
-    [api, people, push],
+    [edit, people, push],
   );
 
   const onReact = useCallback(
     (m: Message, emoji: string) => {
-      api.toggleReaction(m.id, emoji).catch((e: unknown) =>
+      toggleReaction(m.id, emoji).catch((e: unknown) =>
         push({ tone: "error", title: "Reaction not saved", description: e instanceof Error ? e.message : undefined }),
       );
     },
-    [api, push],
+    [push, toggleReaction],
   );
 
   const onCopy = useCallback(
@@ -384,13 +408,14 @@ function ReadyConversation({
 
   const onPin = useCallback(
     (m: Message, pinned: boolean) => {
-      api
-        .setPinned(m.id, pinned)
+      setPinned(m.id, pinned)
         .then(() => push({ tone: "success", title: pinned ? "Message pinned for everyone" : "Message unpinned" }))
         .catch((e: unknown) => push({ tone: "error", title: "Pin not saved", description: e instanceof Error ? e.message : undefined }));
     },
-    [api, push],
+    [push, setPinned],
   );
+
+  const onOpenThread = useCallback((m: Message) => setPanel({ type: "thread", rootId: m.id }), []);
 
   const jumpTo = useCallback((id: string) => {
     setHighlightedId(id);
@@ -489,7 +514,7 @@ function ReadyConversation({
           highlightedId={highlightedId}
           typingLabel={typingLabel}
           onReply={meta.canPost ? setReplyTo : undefined}
-          onOpenThread={(m) => setPanel({ type: "thread", rootId: m.id })}
+          onOpenThread={onOpenThread}
           onSaveEdit={onSaveEdit}
           onDelete={setPendingDelete}
           onReact={onReact}
@@ -523,28 +548,34 @@ function ReadyConversation({
             setFillingForm(channelForms.forms.find((f) => f.id === id) ?? null);
           }}
         />
-        <AppFormDialog
-          form={fillingForm}
-          pastedText={pastedReport}
-          edit={editingEntry}
-          onClose={() => {
-            setFillingForm(null);
-            setPastedReport(null);
-            setEditingEntry(null);
-            void formEntries.reload();
-          }}
-        />
-        <ApprovalDialog
-          open={creating !== null}
-          onClose={() => setCreating(null)}
-          conversationId={meta.id}
-          me={me}
-          members={approverChoices}
-          initialKind={creating ?? "general"}
-          maxAttachmentMb={settings.max_attachment_mb}
-          onCreated={() => void approvals.reload()}
-        />
-        <PollDialog open={pollOpen} onClose={() => setPollOpen(false)} conversationId={meta.id} me={me} onCreated={() => void polls.reload()} />
+        <WhenOpened open={fillingForm !== null}>
+          <AppFormDialog
+            form={fillingForm}
+            pastedText={pastedReport}
+            edit={editingEntry}
+            onClose={() => {
+              setFillingForm(null);
+              setPastedReport(null);
+              setEditingEntry(null);
+              void formEntries.reload();
+            }}
+          />
+        </WhenOpened>
+        <WhenOpened open={creating !== null}>
+          <ApprovalDialog
+            open={creating !== null}
+            onClose={() => setCreating(null)}
+            conversationId={meta.id}
+            me={me}
+            members={approverChoices}
+            initialKind={creating ?? "general"}
+            maxAttachmentMb={settings.max_attachment_mb}
+            onCreated={() => void approvals.reload()}
+          />
+        </WhenOpened>
+        <WhenOpened open={pollOpen}>
+          <PollDialog open={pollOpen} onClose={() => setPollOpen(false)} conversationId={meta.id} me={me} onCreated={() => void polls.reload()} />
+        </WhenOpened>
       </section>
 
       {panel?.type === "thread" ? (
@@ -608,14 +639,18 @@ function ReadyConversation({
         />
       ) : null}
 
-      <ForwardDialog
-        message={forwarding}
-        attachments={forwarding ? (api.store.attachments.get(forwarding.id) ?? []) : []}
-        onClose={() => setForwarding(null)}
-      />
+      <WhenOpened open={forwarding !== null}>
+        <ForwardDialog
+          message={forwarding}
+          attachments={forwarding ? (api.store.attachments.get(forwarding.id) ?? []) : []}
+          onClose={() => setForwarding(null)}
+        />
+      </WhenOpened>
 
       {meta.kind === "direct" && meta.otherUserId ? (
-        <AddPeopleDialog open={addPeopleOpen} existingIds={[me, meta.otherUserId]} onClose={() => setAddPeopleOpen(false)} />
+        <WhenOpened open={addPeopleOpen}>
+          <AddPeopleDialog open={addPeopleOpen} existingIds={[me, meta.otherUserId]} onClose={() => setAddPeopleOpen(false)} />
+        </WhenOpened>
       ) : null}
 
       <ConfirmDialog

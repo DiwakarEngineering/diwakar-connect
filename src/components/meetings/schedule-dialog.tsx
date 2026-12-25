@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { RpcRow, Tables } from "@/lib/database.types";
+import type { Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
+import { useActivity } from "@/components/providers/activity-provider";
 import { useSession } from "@/components/providers/session-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -53,7 +54,8 @@ export function ScheduleDialog({
   const [people, setPeople] = useState<PickedPerson[]>([]);
   const [channelId, setChannelId] = useState("");
   const [guests, setGuests] = useState(false);
-  const [channels, setChannels] = useState<RpcRow<"list_my_channels">[]>([]);
+  const { channels: allChannels } = useActivity();
+  const channels = (allChannels ?? []).filter((c) => !c.channel_archived && !c.team_archived);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const guestsAllowed = !!session.settings.allow_guest_meetings;
@@ -80,9 +82,6 @@ export function ScheduleDialog({
       setDescription("");
       setGuests(false);
       setChannelId("");
-      void getSupabaseBrowserClient()
-        .rpc("list_my_channels")
-        .then(({ data }) => setChannels((data ?? []).filter((c) => !c.channel_archived && !c.team_archived)));
     }
   }, [meeting, open]);
 

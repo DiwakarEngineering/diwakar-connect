@@ -7,8 +7,9 @@ import type { Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { startRingtone, stopRingtone } from "@/lib/sounds";
 import { initials } from "@/lib/format";
-import { useSignedUrl } from "@/lib/storage";
+import { AVATAR_TTL, useSignedUrl } from "@/lib/storage";
 import { BrandMark } from "@/components/brand-mark";
+import { useActivity } from "@/components/providers/activity-provider";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
 import { Avatar } from "@/components/ui/avatar";
@@ -19,7 +20,6 @@ type Ring = {
   conversationId: string;
   media: "audio" | "video";
   callerId: string | null;
-  label: string | null;
 };
 
 const RING_FOR_MS = 45_000;
@@ -35,6 +35,7 @@ export function IncomingCall() {
   const pathname = usePathname();
   const { session } = useSession();
   const { push } = useToast();
+  const { chats } = useActivity();
   const me = session.userId;
   const [ring, setRing] = useState<Ring | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,14 +60,11 @@ export function IncomingCall() {
       if (!call || call.status !== "active") return;
       // Already in this call (e.g. joined from another tab): don't ring.
       if (live.current.pathname === `/call/${call.conversation_id}`) return;
-      const { data: conv } = await supabase.rpc("list_my_conversations", { p_limit: 300 });
-      const row = (conv ?? []).find((c) => c.conversation_id === call.conversation_id);
       setRing({
         callId,
         conversationId: call.conversation_id,
         media: call.media,
         callerId: call.started_by,
-        label: row && row.kind !== "direct" ? row.title : null,
       });
       startRingtone();
       if (timer.current) clearTimeout(timer.current);
@@ -127,7 +125,9 @@ export function IncomingCall() {
   }
 
   if (!ring) return null;
-  return <RingCard ring={ring} caller={ring.callerId ? people.get(ring.callerId) : undefined} onAccept={accept} onDecline={() => void decline()} />;
+  const chat = chats?.find((c) => c.conversation_id === ring.conversationId);
+  const label = chat && chat.kind !== "direct" ? chat.title : null;
+  return <RingCard ring={ring} label={label} caller={ring.callerId ? people.get(ring.callerId) : undefined} onAccept={accept} onDecline={() => void decline()} />;
 }
 
 /**
@@ -137,16 +137,19 @@ export function IncomingCall() {
  */
 function RingCard({
   ring,
+  label,
   caller,
   onAccept,
   onDecline,
 }: {
   ring: Ring;
+  /** The group or channel it rings in. */
+  label: string | null;
   caller: { display_name: string; avatar_path: string | null; title: string | null } | undefined;
   onAccept: (media: "audio" | "video") => void;
   onDecline: () => void;
 }) {
-  const url = useSignedUrl("avatars", caller?.avatar_path, 3600);
+  const url = useSignedUrl("avatars", caller?.avatar_path, AVATAR_TTL);
   const name = caller?.display_name ?? "A colleague";
   const video = ring.media === "video";
   const round = "flex h-12 w-12 items-center justify-center rounded-full text-white shadow-lg transition-transform hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white";
@@ -181,7 +184,7 @@ function RingCard({
         </p>
         <p id="incoming-call-desc" className="mt-0.5 truncate text-xs text-white/70">
           {video ? "Video call" : "Audio call"}
-          {ring.label ? ` · in ${ring.label}` : caller?.title ? ` · ${caller.title}` : ""}
+          {label ? ` · in ${label}` : caller?.title ? ` · ${caller.title}` : ""}
         </p>
 
         <span className="relative mt-4">

@@ -7,6 +7,8 @@ import { Hash, MessageSquare, Search, Users } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
 import type { RpcRow } from "@/lib/database.types";
+import { useActivity, type ChatRow } from "@/components/providers/activity-provider";
+import { prepareConversation } from "@/components/conversation/conversation-cache";
 import { Avatar } from "@/components/ui/avatar";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
@@ -22,6 +24,11 @@ type Result =
 export function GlobalSearch({ autoFocus = false, onDone }: { autoFocus?: boolean; onDone?: () => void }) {
   const router = useRouter();
   const { push } = useToast();
+  const { chats, channels } = useActivity();
+  const lists = useRef({ chats, channels });
+  useEffect(() => {
+    lists.current = { chats, channels };
+  }, [channels, chats]);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Result[]>([]);
   const [loading, setLoading] = useState(false);
@@ -39,13 +46,43 @@ export function GlobalSearch({ autoFocus = false, onDone }: { autoFocus?: boolea
     }
     setLoading(true);
     const supabase = getSupabaseBrowserClient();
+    const lower = q.toLowerCase();
+    const groups = (rows: ChatRow[]) =>
+      rows
+        .filter((c) => c.kind === "group")
+        .slice(0, 5)
+        .map((c) => ({
+          type: "conversation" as const,
+          id: c.conversation_id,
+          label: c.title,
+          sub: `${c.member_count} members`,
+          kind: c.kind,
+          href: `/chat/${c.conversation_id}`,
+        }));
+    const myChannels = () =>
+      (lists.current.channels ?? [])
+        .filter((c) => c.channel_name.toLowerCase().includes(lower) || c.team_name.toLowerCase().includes(lower))
+        .slice(0, 5)
+        .map((c) => ({
+          type: "conversation" as const,
+          id: c.conversation_id,
+          label: `${c.channel_name}`,
+          sub: c.team_name,
+          kind: "channel" as const,
+          href: `/teams/${c.team_id}/${c.channel_id}`,
+        }));
+    // My groups and channels are known already: show matches while typing; people follow.
+    const local: Result[] = [...groups((lists.current.chats ?? []).filter((c) => c.title.toLowerCase().includes(lower))), ...myChannels()];
+    setResults((prev) => [...prev.filter((r) => r.type === "person" && r.label.toLowerCase().includes(lower)), ...local]);
+    setActive(0);
+    if (local.length) setOpen(true);
+    let current = true;
     const handle = window.setTimeout(async () => {
-      const [people, convs, channels] = await Promise.all([
+      const [people, convs] = await Promise.all([
         supabase.rpc("search_directory", { p_query: q, p_limit: 6 }),
         supabase.rpc("list_my_conversations", { p_search: q, p_limit: 5 }),
-        supabase.rpc("list_my_channels"),
       ]);
-      const lower = q.toLowerCase();
+      if (!current) return;
       const next: Result[] = [
         ...(people.data ?? []).map((p) => ({
           type: "person" as const,
@@ -54,34 +91,18 @@ export function GlobalSearch({ autoFocus = false, onDone }: { autoFocus?: boolea
           sub: [p.title, p.department_name].filter(Boolean).join(" · ") || null,
           person: p,
         })),
-        ...(convs.data ?? [])
-          .filter((c) => c.kind === "group")
-          .map((c) => ({
-            type: "conversation" as const,
-            id: c.conversation_id,
-            label: c.title,
-            sub: `${c.member_count} members`,
-            kind: c.kind,
-            href: `/chat/${c.conversation_id}`,
-          })),
-        ...(channels.data ?? [])
-          .filter((c) => c.channel_name.toLowerCase().includes(lower) || c.team_name.toLowerCase().includes(lower))
-          .slice(0, 5)
-          .map((c) => ({
-            type: "conversation" as const,
-            id: c.conversation_id,
-            label: `${c.channel_name}`,
-            sub: c.team_name,
-            kind: "channel" as const,
-            href: `/teams/${c.team_id}/${c.channel_id}`,
-          })),
+        ...groups(convs.data ?? []),
+        ...myChannels(),
       ];
       setResults(next);
       setActive(0);
       setLoading(false);
       setOpen(true);
     }, 220);
-    return () => window.clearTimeout(handle);
+    return () => {
+      current = false;
+      window.clearTimeout(handle);
+    };
   }, [query]);
 
   useEffect(() => {
@@ -97,6 +118,7 @@ export function GlobalSearch({ autoFocus = false, onDone }: { autoFocus?: boolea
     setQuery("");
     onDone?.();
     if (result.type === "conversation") {
+      prepareConversation(result.id);
       router.push(result.href);
       return;
     }
@@ -107,6 +129,7 @@ export function GlobalSearch({ autoFocus = false, onDone }: { autoFocus?: boolea
       push({ tone: "error", title: "Couldn't open chat", description: friendlyError(error) });
       return;
     }
+    prepareConversation(data);
     router.push(`/chat/${data}`);
   }
 

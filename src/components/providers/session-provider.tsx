@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useRouter } from "next/navigation";
 import type { Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { claimSessionCache, clearSessionCache } from "@/lib/session-cache";
 import { isAdminRole, type SessionInfo } from "@/lib/session";
 
 type SessionContextValue = {
@@ -21,7 +22,11 @@ const LAST_SEEN_INTERVAL_MS = 4 * 60_000;
 
 export function SessionProvider({ initial, children }: { initial: SessionInfo; children: ReactNode }) {
   const router = useRouter();
-  const [session, setSession] = useState(initial);
+  const [session, setSession] = useState(() => {
+    // What this tab remembers belongs to one person only.
+    claimSessionCache(initial.userId);
+    return initial;
+  });
   const signingOut = useRef(false);
   const supabase = getSupabaseBrowserClient();
 
@@ -35,6 +40,7 @@ export function SessionProvider({ initial, children }: { initial: SessionInfo; c
   const signOut = useCallback(async () => {
     signingOut.current = true;
     await supabase.auth.signOut();
+    clearSessionCache();
     router.replace("/sign-in");
     router.refresh();
   }, [router, supabase]);
@@ -43,6 +49,7 @@ export function SessionProvider({ initial, children }: { initial: SessionInfo; c
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT" && !signingOut.current) {
+        clearSessionCache();
         router.replace("/sign-in?reason=expired");
       }
     });
@@ -62,7 +69,13 @@ export function SessionProvider({ initial, children }: { initial: SessionInfo; c
             router.replace("/account-disabled");
             return;
           }
-          setSession((s) => ({ ...s, profile: { ...s.profile, ...next } }));
+          setSession((s) => {
+            // "Last seen" is written every few minutes; it isn't a reason to redraw the app.
+            const changed = (Object.keys(next) as (keyof typeof next)[]).some(
+              (k) => k !== "last_seen_at" && k !== "updated_at" && JSON.stringify(next[k]) !== JSON.stringify(s.profile[k]),
+            );
+            return changed ? { ...s, profile: { ...s.profile, ...next } } : s;
+          });
         },
       )
       .subscribe();

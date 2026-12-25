@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { Building2, ChevronLeft, ChevronRight, Contact, Mail, MapPin, MessageSquare, Phone, Search, Video, X } from "lucide-react";
 import type { RpcRow, Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
+import { useCachedState } from "@/lib/session-cache";
 import { relativeTime } from "@/lib/format";
 import { ROLE_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { PresenceIcon } from "@/components/ui/presence-badge";
@@ -20,6 +21,7 @@ import { useSession } from "@/components/providers/session-provider";
 
 type Person = RpcRow<"search_directory">;
 const PAGE_SIZE = 24;
+const NO_DEPARTMENTS: Tables<"departments">[] = [];
 
 function PresenceLine({ person }: { person: Person }) {
   const presence = usePresenceState(person.id, person.availability);
@@ -153,10 +155,11 @@ export default function PeoplePage() {
   const [query, setQuery] = useState("");
   const [department, setDepartment] = useState("");
   const [page, setPage] = useState(0);
-  const [rows, setRows] = useState<Person[] | null>(null);
-  const [total, setTotal] = useState(0);
+  const unfiltered = !query && !department && page === 0;
+  const [rows, setRows] = useCachedState<Person[] | null>("people", null, unfiltered);
+  const [total, setTotal] = useCachedState("people-total", 0, unfiltered);
   const [error, setError] = useState<string | null>(null);
-  const [departments, setDepartments] = useState<Tables<"departments">[]>([]);
+  const [departments, setDepartments] = useCachedState<Tables<"departments">[]>("departments", NO_DEPARTMENTS);
   const [selected, setSelected] = useState<Person | null>(null);
   const supabase = getSupabaseBrowserClient();
 
@@ -166,15 +169,19 @@ export default function PeoplePage() {
       .select("*")
       .order("name")
       .then(({ data }) => setDepartments(data ?? []));
-  }, [supabase]);
+  }, [setDepartments, supabase]);
 
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const number = ++latest.current;
     const { data, error: loadError } = await supabase.rpc("search_directory", {
       p_query: query.trim() || null,
       p_department_id: department || null,
       p_limit: PAGE_SIZE,
       p_offset: page * PAGE_SIZE,
     });
+    // Typing on: an older, slower answer must not replace a newer one.
+    if (number !== latest.current) return;
     if (loadError) {
       setError(friendlyError(loadError, "Couldn't load the directory."));
       return;
@@ -182,7 +189,7 @@ export default function PeoplePage() {
     setError(null);
     setRows(data ?? []);
     setTotal(Number(data?.[0]?.total_count ?? 0));
-  }, [department, page, query, supabase]);
+  }, [department, page, query, setRows, setTotal, supabase]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => void load(), query ? 250 : 0);

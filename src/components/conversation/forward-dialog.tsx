@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { Check, Hash, Search, Users } from "lucide-react";
-import type { RpcRow } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
 import { getSignedUrl, safeFileName } from "@/lib/storage";
 import { newId } from "@/lib/uuid";
+import { useActivity } from "@/components/providers/activity-provider";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
 import { Avatar } from "@/components/ui/avatar";
@@ -19,7 +19,6 @@ import { useToast } from "@/components/ui/toast";
 import { Sticker } from "./stickers";
 import type { Attachment, Message } from "./types";
 
-type Row = RpcRow<"list_my_conversations">;
 const MAX_TARGETS = 5;
 
 /**
@@ -37,7 +36,7 @@ export function ForwardDialog({
 }) {
   const { session } = useSession();
   const { push } = useToast();
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const { chats: rows, listError } = useActivity();
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -49,13 +48,6 @@ export function ForwardDialog({
     setPicked([]);
     setQuery("");
     setError(null);
-    setRows(null);
-    void getSupabaseBrowserClient()
-      .rpc("list_my_conversations", { p_limit: 300 })
-      .then(({ data, error: e }) => {
-        if (e) setError(friendlyError(e, "Couldn't load your chats."));
-        setRows(data ?? []);
-      });
   }, [open]);
 
   const people = usePeopleById((rows ?? []).map((r) => r.other_user_id));
@@ -148,7 +140,7 @@ export function ForwardDialog({
       }
     >
       <div className="space-y-3">
-        <FormError message={error} />
+        <FormError message={error ?? (rows === null ? listError : null)} />
         {message ? (
           <div className="rounded-xl border border-line bg-canvas px-3 py-2 text-sm text-ink-700">
             {message.sticker ? <Sticker id={message.sticker} size="sm" /> : null}

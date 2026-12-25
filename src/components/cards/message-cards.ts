@@ -1,14 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useCachedState } from "@/lib/session-cache";
 import type { TableCard } from "@/lib/validation";
 
 export type MessageCard = { message_id: string; source: string; payload: TableCard };
 
+const NONE: MessageCard[] = [];
+
 /** Table cards posted into a conversation by other apps (incoming webhooks), live. */
 export function useMessageCards(conversationId: string) {
-  const [items, setItems] = useState<MessageCard[]>([]);
+  const [items, setItems] = useCachedState<MessageCard[]>(`cards:${conversationId}`, NONE);
 
   const load = useCallback(async () => {
     const { data, error } = await getSupabaseBrowserClient()
@@ -19,8 +22,9 @@ export function useMessageCards(conversationId: string) {
       .limit(200);
     // Before the webhooks database update is applied the table doesn't exist: show plain messages.
     if (error) return;
-    setItems((data ?? []).filter((c) => (c.payload as { type?: string } | null)?.type === "table") as unknown as MessageCard[]);
-  }, [conversationId]);
+    const next = (data ?? []).filter((c) => (c.payload as { type?: string } | null)?.type === "table") as unknown as MessageCard[];
+    setItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+  }, [conversationId, setItems]);
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
@@ -37,5 +41,5 @@ export function useMessageCards(conversationId: string) {
   }, [conversationId, load]);
 
   const byMessage = useMemo(() => new Map(items.map((c) => [c.message_id, c])), [items]);
-  return { byMessage, reload: load };
+  return useMemo(() => ({ byMessage, reload: load }), [byMessage, load]);
 }

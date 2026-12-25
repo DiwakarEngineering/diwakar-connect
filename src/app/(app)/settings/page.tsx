@@ -115,7 +115,7 @@ function ProfileSection() {
     const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
     const path = `${session.userId}/avatar-${Date.now()}.${ext}`;
     const previous = session.profile.avatar_path;
-    const { error: uploadError } = await supabase.storage.from("avatars").upload(path, file, { contentType: file.type });
+    const { error: uploadError } = await supabase.storage.from("avatars").upload(path, file, { contentType: file.type, cacheControl: "31536000" });
     if (uploadError) {
       setUploading(false);
       push({ tone: "error", title: "Upload failed", description: friendlyError(uploadError) });

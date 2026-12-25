@@ -20,6 +20,35 @@ Measured on test data (150 people, 78 chats and channels, 42,000 messages):
 
 These run on every new message for every person online, so the saving multiplies.
 
+## Second pass (website, 25 December 2026)
+
+The database now answers in 5 to 17 ms, so what was left was in the website: too many trips one
+after another, the same lists loaded again and again, and code files checked on every load.
+
+| Problem | Fixed |
+|---|---|
+| Opening a chat waited for the web server, then the chat details, then the messages | The chat opens without the web server; details and messages load together, starting when the pointer reaches the chat |
+| Going back to a chat or page loaded everything again behind a spinner | Shown at once from this tab's memory, then refreshed. Memory only, for one person, emptied on sign-out |
+| The chat list, Teams, Home, search, forwarding and incoming calls each loaded their own copy of the chat and channel lists | One shared copy (`ActivityProvider`) |
+| Teams asked "can I manage this team?" once per team on every message | One request for all teams |
+| An incoming call loaded the whole chat list before ringing | Rings straight away |
+| Every message on screen was redrawn every 8 seconds and whenever anyone typed or came online | Only what changed is redrawn |
+| Browsers re-checked every code file on every load | Kept for good (`public/_headers`); file names change with each release |
+| Each profile picture and photo asked for its own link | One request for all of them; picture links last 8 hours |
+| Several files uploaded one by one | Uploaded together |
+| Panels and dialogs were part of the chat's first download | Loaded afterwards: 286 kB down to 245 kB |
+
+Measured in the local preview with 120 ms added to every request:
+
+| Action | Before | After |
+|---|---|---|
+| Open a chat | 0.82 s | 0.21 s |
+| Go back to a chat | 0.81 s | 0.05 s |
+| Open a channel | 0.81 s, 26 requests | 0.22 s, 16 requests |
+| Open the Chat page | 0.83 s | 0.08 s |
+
+No database update is needed for this pass.
+
 ## To release
 
 1. Apply the database update `supabase/migrations/20261218000100_speed.sql` (after the two
@@ -44,8 +73,8 @@ in India: nothing to move. If LiveKit runs on your own server, that server must 
 
 ### Moving Supabase to Mumbai
 
-Connect's project is in Tokyo (ap-northeast-1). Supabase cannot change a project's region, so
-the move is a new free project in Mumbai and a full copy. Step-by-step guide, including the
+Done on 23 December 2026: Connect runs on a Mumbai project. Supabase cannot change a project's
+region, so the move was a new free project in Mumbai and a full copy. Step-by-step guide, including the
 copy tool (`scripts/move-project.mjs`): **[MOVE-TO-MUMBAI.md](MOVE-TO-MUMBAI.md)**.
 
 ### JWT signing keys

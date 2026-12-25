@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
 import { MESSAGE_PAGE_SIZE } from "@/lib/constants";
 import { safeFileName } from "@/lib/storage";
 import { newId } from "@/lib/uuid";
 import { useSession } from "@/components/providers/session-provider";
+import { readCache, writeCache } from "@/lib/session-cache";
+import { liveMessages, loadLatestPage, messagesKey } from "./conversation-cache";
 import { MESSAGE_COLUMNS, type Attachment, type Message, type Reaction, type SendInput } from "./types";
 
 export type MessageStore = {
@@ -45,6 +47,21 @@ function insertSorted(timeline: string[], messages: Map<string, Message>, id: st
   return next;
 }
 
+type Remembered = { store: MessageStore; hasMore: boolean; after: string };
+
+/** The newest messages this tab last showed for the conversation, to open it at once. */
+function recall(conversationId: string, after: string): Remembered | null {
+  const r = readCache<Remembered>(messagesKey(conversationId));
+  // The chat history was cleared since: what's remembered no longer applies.
+  if (!r || r.after !== after) return null;
+  const sent = r.store.timeline.filter((id) => {
+    const m = r.store.messages.get(id);
+    return m && !m.pending && !m.failed && (after === "-infinity" || m.created_at > after);
+  });
+  const timeline = sent.slice(-MESSAGE_PAGE_SIZE);
+  return { store: { ...r.store, timeline }, hasMore: r.hasMore || timeline.length < sent.length, after };
+}
+
 /**
  * Message store for one conversation: cursor-paginated history, Realtime
  * updates, and optimistic send/edit/delete/react with rollback on failure.
@@ -55,10 +72,11 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
   const after = clearedAt ?? "-infinity";
   const { session } = useSession();
   const me = session.userId;
-  const [store, setStore] = useState<MessageStore>(emptyStore);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [remembered] = useState(() => recall(conversationId, after));
+  const [store, setStore] = useState<MessageStore>(() => remembered?.store ?? emptyStore());
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(remembered ? "ready" : "loading");
   const [error, setError] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(remembered?.hasMore ?? false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const storeRef = useRef(store);
   const failedInputs = useRef(new Map<string, SendInput>());
@@ -66,14 +84,17 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
   useEffect(() => {
     storeRef.current = store;
   }, [store]);
+  useEffect(() => {
+    if (status === "ready") writeCache(messagesKey(conversationId), { store, hasMore, after } satisfies Remembered);
+  }, [after, conversationId, hasMore, status, store]);
 
   const hydrate = useCallback(
-    async (msgs: Message[]) => {
+    async (msgs: Message[], refreshParents = false) => {
       const ids = msgs.map((m) => m.id);
       if (ids.length === 0) return;
       const known = storeRef.current.messages;
       const missingParents = Array.from(
-        new Set(msgs.map((m) => m.reply_to_id).filter((id): id is string => !!id && !known.has(id) && !ids.includes(id))),
+        new Set(msgs.map((m) => m.reply_to_id).filter((id): id is string => !!id && (refreshParents || !known.has(id)) && !ids.includes(id))),
       );
       const [reactions, attachments, replies, parents] = await Promise.all([
         supabase.from("message_reactions").select("*").in("message_id", ids),
@@ -101,7 +122,7 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
         for (const r of replies.data ?? []) {
           if (r.reply_to_id) next.replyCounts.set(r.reply_to_id, (next.replyCounts.get(r.reply_to_id) ?? 0) + 1);
         }
-        for (const p of parents.data ?? []) if (!next.messages.has(p.id)) next.messages.set(p.id, p);
+        for (const p of parents.data ?? []) if (refreshParents || !next.messages.has(p.id)) next.messages.set(p.id, p);
         return next;
       });
     },
@@ -126,27 +147,52 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
     });
   }, []);
 
+  /** The timeline came from this tab's memory and hasn't been checked against the server yet. */
+  const refreshRemembered = useRef(!!remembered);
+  const [rememberedIds] = useState(() => new Set(remembered?.store.timeline));
+
   const loadLatest = useCallback(async () => {
-    const { data, error: loadError } = await supabase
-      .from("messages")
-      .select(MESSAGE_COLUMNS)
-      .eq("conversation_id", conversationId)
-      .gt("created_at", after)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(MESSAGE_PAGE_SIZE);
+    const { data, error: loadError } = await loadLatestPage(conversationId);
     if (loadError) {
+      // Messages already on screen stay there (e.g. a refresh while offline).
+      if (storeRef.current.timeline.length) return;
       setError(friendlyError(loadError, "Couldn't load messages."));
       setStatus("error");
       return;
     }
-    const msgs = (data ?? []).reverse();
+    const visible = (m: Message) => after === "-infinity" || m.created_at > after;
+    const page: Message[] = [...(data ?? [])].reverse();
+    const msgs = page.filter(visible);
+    const pageFull = page.length === MESSAGE_PAGE_SIZE;
+    const ids = new Set(msgs.map((m) => m.id));
+    const shown = storeRef.current.timeline;
+    // Start again from this page ("Load older" then fills in properly) when
+    // - it doesn't reach what's on screen, which would leave a gap in between; or
+    // - what's on screen was remembered from an earlier visit: anything this page
+    //   doesn't confirm may have been edited or deleted meanwhile.
+    const first = refreshRemembered.current;
+    refreshRemembered.current = false;
+    const restart = shown.length > 0 && (first || (pageFull && !shown.some((id) => ids.has(id))));
+    if (restart) {
+      const newest = msgs[msgs.length - 1]?.created_at ?? "";
+      setStore((s) => ({
+        ...s,
+        timeline: s.timeline.filter((id) => {
+          const m = s.messages.get(id);
+          // Not sent yet, or newer than the page (arrived or sent while it was loading).
+          return !!m && (m.pending || m.failed || (!rememberedIds.has(id) && m.created_at >= newest));
+        }),
+      }));
+    }
     addMessages(msgs, true);
-    setHasMore((data ?? []).length === MESSAGE_PAGE_SIZE);
+    // Arrived after the page was requested, before this chat's own live connection was up.
+    const missed = liveMessages(conversationId).filter((m) => visible(m) && !ids.has(m.id) && !storeRef.current.messages.has(m.id));
+    if (missed.length) addMessages(missed, true);
+    if (restart || !shown.length || shown.every((id) => ids.has(id))) setHasMore(pageFull && msgs.length === page.length);
     setStatus("ready");
     setError(null);
-    await hydrate(msgs);
-  }, [addMessages, after, conversationId, hydrate, supabase]);
+    await hydrate([...msgs, ...missed], first);
+  }, [addMessages, after, conversationId, hydrate, rememberedIds]);
 
   const loadOlder = useCallback(async () => {
     const s = storeRef.current;
@@ -196,10 +242,16 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
   );
 
   // Initial load + Realtime subscription.
+  const loadedAfter = useRef(after);
   useEffect(() => {
-    setStore(emptyStore());
-    setStatus("loading");
-    setHasMore(false);
+    if (loadedAfter.current !== after) {
+      // The history was cleared: start over.
+      loadedAfter.current = after;
+      storeRef.current = emptyStore();
+      setStore(storeRef.current);
+      setStatus("loading");
+      setHasMore(false);
+    }
     void loadLatest();
 
     let wasDisconnected = false;
@@ -299,7 +351,7 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [addMessages, conversationId, hydrate, loadLatest, supabase]);
+  }, [addMessages, after, conversationId, hydrate, loadLatest, supabase]);
 
   const send = useCallback(
     async (input: SendInput) => {
@@ -345,14 +397,20 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
       const uploaded: { path: string; file: File }[] = [];
       let messageCreated = false;
       try {
-        for (const file of input.files) {
-          const path = `${conversationId}/${me}/${newId()}-${safeFileName(file.name)}`;
-          const { error: uploadError } = await supabase.storage
-            .from("attachments")
-            .upload(path, file, { contentType: file.type, upsert: false });
-          if (uploadError) throw new Error(`"${file.name}" couldn't be uploaded. ${friendlyError(uploadError, "")}`.trim());
-          uploaded.push({ path, file });
-        }
+        // All files at once; the message goes out when every one is up.
+        const results = await Promise.all(
+          input.files.map(async (file) => {
+            const path = `${conversationId}/${me}/${newId()}-${safeFileName(file.name)}`;
+            const { error: uploadError } = await supabase.storage
+              .from("attachments")
+              .upload(path, file, { contentType: file.type, upsert: false });
+            return { path, file, uploadError };
+          }),
+        );
+        // Keep the order the files were chosen in; on a failure the others are removed below.
+        for (const { path, file, uploadError } of results) if (!uploadError) uploaded.push({ path, file });
+        const failed = results.find((r) => r.uploadError);
+        if (failed) throw new Error(`"${failed.file.name}" couldn't be uploaded. ${friendlyError(failed.uploadError, "")}`.trim());
 
         const { error: insertError } = await supabase.from("messages").insert({
           id,
@@ -522,23 +580,26 @@ export function useMessages(conversationId: string, clearedAt: string | null = n
     [me, supabase],
   );
 
-  return {
-    store,
-    status,
-    error,
-    hasMore,
-    loadingOlder,
-    reload: loadLatest,
-    loadOlder,
-    loadThread,
-    send,
-    retryFailed,
-    discardFailed,
-    edit,
-    remove,
-    setPinned,
-    toggleReaction,
-  };
+  return useMemo(
+    () => ({
+      store,
+      status,
+      error,
+      hasMore,
+      loadingOlder,
+      reload: loadLatest,
+      loadOlder,
+      loadThread,
+      send,
+      retryFailed,
+      discardFailed,
+      edit,
+      remove,
+      setPinned,
+      toggleReaction,
+    }),
+    [discardFailed, edit, error, hasMore, loadLatest, loadOlder, loadThread, loadingOlder, remove, retryFailed, send, setPinned, status, store, toggleReaction],
+  );
 }
 
 export type MessagesApi = ReturnType<typeof useMessages>;

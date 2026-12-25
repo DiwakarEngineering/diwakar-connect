@@ -1,14 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import dynamic from "next/dynamic";
 import clsx from "clsx";
 import type { Enums } from "@/lib/database.types";
 import { AVAILABILITY } from "@/lib/constants";
 import { initials } from "@/lib/format";
-import { useSignedUrl } from "@/lib/storage";
+import { AVATAR_TTL, useSignedUrl } from "@/lib/storage";
 import { usePresence } from "@/components/providers/presence-provider";
-import { ProfileCard } from "@/components/profile-card";
 import { HoverLabel, PRESENCE_KIND, PresenceIcon, type PresenceKind } from "./presence-badge";
+
+// Loaded the first time a profile card is opened.
+const ProfileCard = dynamic(() => import("@/components/profile-card").then((m) => m.ProfileCard), { ssr: false });
 
 type Size = "xs" | "sm" | "md" | "lg" | "xl";
 const SIZES: Record<Size, string> = {
@@ -75,7 +78,7 @@ type AvatarProps = {
 };
 
 export function Avatar({ name, path, userId, availability, showPresence = false, size = "md", className, square, profileCard = false }: AvatarProps) {
-  const url = useSignedUrl("avatars", path, 3600);
+  const url = useSignedUrl("avatars", path, AVATAR_TTL);
   const presence = usePresenceState(userId, availability);
   const [card, setCard] = useState<{ rect: DOMRect; hover: boolean } | null>(null);
   const interactive = profileCard && !!userId;
@@ -145,6 +148,7 @@ export function Avatar({ name, path, userId, availability, showPresence = false,
         <img
           src={url}
           alt=""
+          decoding="async"
           className={clsx(SIZES[size], square ? "rounded-xl" : "rounded-full", "object-cover ring-1 ring-black/5")}
         />
       ) : (

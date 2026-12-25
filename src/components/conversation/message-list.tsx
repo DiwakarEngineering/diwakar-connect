@@ -8,9 +8,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { dayLabel } from "@/lib/format";
 import { MessageItem } from "./message-item";
 import type { MessagesApi } from "./use-messages";
-import type { Attachment, Message } from "./types";
+import type { Attachment, Message, Reaction } from "./types";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
+const NO_REACTIONS: Reaction[] = [];
+const NO_ATTACHMENTS: Attachment[] = [];
 
 export type MessagePermissions = {
   canEdit: (m: Message) => boolean;
@@ -102,11 +104,16 @@ export function MessageList(props: Props) {
     document.getElementById(`m-${props.highlightedId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [props.highlightedId]);
 
+  const reactorNames = useCallback(
+    (ids: string[]) => ids.map((id) => (id === me ? "You" : (people.get(id)?.display_name ?? "Someone"))).join(", "),
+    [me, people],
+  );
+  const { retryFailed, discardFailed } = api;
+  const onRetry = useCallback((m: Message) => void retryFailed(m.id), [retryFailed]);
+  const onDiscard = useCallback((m: Message) => discardFailed(m.id), [discardFailed]);
+
   if (status === "loading") return <div className="flex-1 overflow-hidden"><SkeletonRows rows={7} /></div>;
   if (status === "error") return <ErrorState message={error ?? "Couldn't load messages."} onRetry={() => void api.reload()} className="flex-1" />;
-
-  const reactorNames = (ids: string[]) =>
-    ids.map((id) => (id === me ? "You" : (people.get(id)?.display_name ?? "Someone"))).join(", ");
 
   return (
     <div className="relative min-h-0 flex-1">
@@ -177,9 +184,9 @@ export function MessageList(props: Props) {
                 sender={sender}
                 isOwn={m.sender_id === me}
                 grouped={grouped}
-                reactions={store.reactions.get(id) ?? []}
-                attachments={store.attachments.get(id) ?? []}
-                card={props.cardFor?.(m, store.attachments.get(id) ?? [])}
+                reactions={store.reactions.get(id) ?? NO_REACTIONS}
+                attachments={store.attachments.get(id) ?? NO_ATTACHMENTS}
+                cardFor={props.cardFor}
                 appName={m.sender_id ? undefined : props.appNameFor?.(m)}
                 replyCount={store.replyCounts.get(id) ?? 0}
                 parent={parent}
@@ -199,8 +206,8 @@ export function MessageList(props: Props) {
                 onSaveEdit={props.onSaveEdit}
                 onDelete={props.onDelete}
                 onReact={props.onReact}
-                onRetry={(msg) => void api.retryFailed(msg.id)}
-                onDiscard={(msg) => api.discardFailed(msg.id)}
+                onRetry={onRetry}
+                onDiscard={onDiscard}
                 onCopy={props.onCopy}
               />
             );

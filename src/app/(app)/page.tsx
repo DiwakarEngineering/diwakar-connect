@@ -17,12 +17,13 @@ import { usePeopleById } from "@/components/providers/people-provider";
 import { NotificationItem, notificationHref } from "@/components/notifications/notification-item";
 import { callsAvailable, useCallConfig } from "@/components/calls/use-call-config";
 import { useConversationTitles } from "@/components/calls/use-conversation-titles";
+import { useChannelHrefs } from "@/components/notifications/use-channel-hrefs";
+import { useOpenConversation } from "@/components/conversation/use-open-conversation";
+import { useCachedState } from "@/lib/session-cache";
 import { joinable } from "@/components/meetings/meetings-calendar";
 
 type HomeData = {
   mentions: Tables<"notifications">[];
-  chats: RpcRow<"list_my_conversations">[];
-  channels: RpcRow<"list_my_channels">[];
   calls: Tables<"calls">[];
   meetings: RpcRow<"list_my_meetings">[];
 };
@@ -49,14 +50,16 @@ function Card({ title, icon, action, children }: { title: string; icon: React.Re
 
 export default function HomePage() {
   const { session } = useSession();
-  const { messageTick, unreadNotifications } = useActivity();
+  // Chats and channels come from the app-wide lists; the rest is loaded here.
+  const { messageTick, notificationTick, chats: allChats, channels } = useActivity();
+  const openLink = useOpenConversation();
   const callConfig = useCallConfig();
-  const [data, setData] = useState<HomeData | null>(null);
+  const [data, setData] = useCachedState<HomeData | null>("home", null);
   const [error, setError] = useState<string | null>(null);
   const supabase = getSupabaseBrowserClient();
 
   const load = useCallback(async () => {
-    const [mentions, chats, channels, calls, meetings] = await Promise.all([
+    const [mentions, calls, meetings] = await Promise.all([
       supabase
         .from("notifications")
         .select("*")
@@ -65,12 +68,10 @@ export default function HomePage() {
         .is("read_at", null)
         .order("created_at", { ascending: false })
         .limit(5),
-      supabase.rpc("list_my_conversations", { p_unread_only: true, p_limit: 60 }),
-      supabase.rpc("list_my_channels"),
       supabase.from("calls").select("*").eq("status", "active").order("started_at", { ascending: false }).limit(5),
       supabase.rpc("list_my_meetings", { p_from: new Date().toISOString(), p_to: new Date(Date.now() + 7 * 86_400_000).toISOString() }),
     ]);
-    const firstError = mentions.error ?? chats.error ?? channels.error ?? calls.error;
+    const firstError = mentions.error ?? calls.error;
     if (firstError) {
       setError(friendlyError(firstError, "Couldn't load your activity."));
       return;
@@ -78,23 +79,24 @@ export default function HomePage() {
     setError(null);
     setData({
       mentions: mentions.data ?? [],
-      // Channels have their own section below.
-      chats: (chats.data ?? []).filter((c) => c.kind !== "channel").slice(0, 6),
-      channels: channels.data ?? [],
       calls: calls.data ?? [],
       // Meetings are optional extras on Home: show what loaded.
       meetings: (meetings.data ?? []).filter((m) => !m.cancelled_at && m.my_response !== "declined").slice(0, 4),
     });
-  }, [session.userId, supabase]);
+  }, [session.userId, setData, supabase]);
 
   useEffect(() => {
     void load();
-  }, [load, messageTick, unreadNotifications]);
+  }, [load, messageTick, notificationTick]);
 
-  const people = usePeopleById((data?.chats ?? []).map((c) => c.other_user_id));
-  const channelHrefs = new Map((data?.channels ?? []).map((c) => [c.conversation_id, `/teams/${c.team_id}/${c.channel_id}`]));
-  const titles = useConversationTitles((data?.calls.length ?? 0) > 0);
-  const unreadChannels = (data?.channels ?? []).filter((c) => c.unread_count > 0);
+  // Channels have their own section below.
+  const chats = allChats
+    ?.filter((c) => c.kind !== "channel" && c.unread_count > 0)
+    .slice(0, 6);
+  const people = usePeopleById((chats ?? []).map((c) => c.other_user_id));
+  const channelHrefs = useChannelHrefs();
+  const titles = useConversationTitles();
+  const unreadChannels = (channels ?? []).filter((c) => c.unread_count > 0);
   const availability = AVAILABILITY[session.profile.availability];
 
   return (
@@ -178,17 +180,17 @@ export default function HomePage() {
                 </Link>
               }
             >
-              {data === null ? (
+              {!chats ? (
                 <SkeletonRows rows={3} />
-              ) : data.chats.length === 0 ? (
+              ) : chats.length === 0 ? (
                 <EmptyState title="You're all caught up" description="New direct and group messages will show up here." />
               ) : (
                 <ul className="divide-y divide-line">
-                  {data.chats.map((c) => {
+                  {chats.map((c) => {
                     const other = c.other_user_id ? people.get(c.other_user_id) : undefined;
                     return (
                       <li key={c.conversation_id}>
-                        <Link href={`/chat/${c.conversation_id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-canvas">
+                        <Link href={`/chat/${c.conversation_id}`} prefetch={false} {...openLink(`/chat/${c.conversation_id}`, c.conversation_id)} className="flex items-center gap-3 px-4 py-3 hover:bg-canvas">
                           {c.kind === "direct" ? (
                             <Avatar name={c.title} path={other?.avatar_path} userId={c.other_user_id ?? undefined} availability={other?.availability} showPresence profileCard size="sm" />
                           ) : (
@@ -288,18 +290,18 @@ export default function HomePage() {
                 </Link>
               }
             >
-              {data === null ? (
+              {channels === null ? (
                 <SkeletonRows rows={3} />
               ) : unreadChannels.length === 0 ? (
                 <EmptyState
-                  title={data.channels.length === 0 ? "You're not in any teams yet" : "No new channel posts"}
-                  description={data.channels.length === 0 ? "Browse public teams to join one." : undefined}
+                  title={channels.length === 0 ? "You're not in any teams yet" : "No new channel posts"}
+                  description={channels.length === 0 ? "Browse public teams to join one." : undefined}
                 />
               ) : (
                 <ul className="divide-y divide-line">
                   {unreadChannels.slice(0, 6).map((c) => (
                     <li key={c.channel_id}>
-                      <Link href={`/teams/${c.team_id}/${c.channel_id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-canvas">
+                      <Link href={`/teams/${c.team_id}/${c.channel_id}`} prefetch={false} {...openLink(`/teams/${c.team_id}/${c.channel_id}`, c.conversation_id)} className="flex items-center gap-3 px-4 py-3 hover:bg-canvas">
                         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink-100 text-ink-600">
                           <Hash className="h-4 w-4" aria-hidden="true" />
                         </span>

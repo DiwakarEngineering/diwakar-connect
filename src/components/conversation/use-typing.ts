@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -66,5 +66,6 @@ export function useTyping(conversationId: string, userId: string) {
     void channelRef.current?.send({ type: "broadcast", event: "stopped", payload: { userId } });
   }, [userId]);
 
-  return { typingUserIds: Object.keys(typing), notifyTyping, notifyStopped };
+  const typingUserIds = useMemo(() => Object.keys(typing), [typing]);
+  return { typingUserIds, notifyTyping, notifyStopped };
 }

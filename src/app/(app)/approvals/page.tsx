@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { CircleCheck, Download, FileText, IndianRupee } from "lucide-react";
 import type { RpcRow } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
+import { readCache, writeCache } from "@/lib/session-cache";
 import { fullDateTime, relativeTime } from "@/lib/format";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
@@ -34,9 +35,10 @@ export default function ApprovalsPage() {
   const { session } = useSession();
   const channelHrefs = useChannelHrefs();
   const [scope, setScope] = useState<Scope>("waiting");
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [rows, setRows] = useState<Row[] | null>(() => readCache<Row[]>("my-approvals:waiting") ?? null);
   const [error, setError] = useState<string | null>(null);
   const [waitingCount, setWaitingCount] = useState<number | null>(null);
+  const shown = useRef(scope);
 
   const load = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
@@ -44,6 +46,8 @@ export default function ApprovalsPage() {
       supabase.rpc("list_my_approvals", { p_scope: scope, p_limit: 500 }),
       scope === "waiting" ? Promise.resolve(null) : supabase.rpc("list_my_approvals", { p_scope: "waiting", p_limit: 1000 }),
     ]);
+    // Another tab was opened meanwhile: this answer isn't for it.
+    if (shown.current !== scope) return;
     if (e) {
       setError(
         /function .* does not exist|could not find the function|PGRST202/i.test(`${e.message} ${e.code ?? ""}`)
@@ -54,6 +58,7 @@ export default function ApprovalsPage() {
     }
     setError(null);
     setRows(data ?? []);
+    writeCache(`my-approvals:${scope}`, data ?? []);
     setWaitingCount(scope === "waiting" ? (data ?? []).length : (waiting?.data ?? []).length);
   }, [scope]);
 
@@ -130,7 +135,9 @@ export default function ApprovalsPage() {
               role="tab"
               aria-selected={scope === t.id}
               onClick={() => {
-                setRows(null);
+                // Seen before in this tab: show it at once while the latest loads.
+                shown.current = t.id;
+                setRows(readCache<Row[]>(`my-approvals:${t.id}`) ?? null);
                 setScope(t.id);
               }}
               className={clsx("rounded-full px-3.5 py-1.5 text-sm font-semibold", scope === t.id ? "bg-brand-600 text-white" : "bg-ink-100 text-ink-700 hover:bg-ink-200")}

@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { CalendarDays, ChevronLeft, ChevronRight, Users, Video } from "lucide-react";
 import type { RpcRow } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
+import { readCache, writeCache } from "@/lib/session-cache";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/states";
@@ -22,6 +23,8 @@ function startOfWeek(d: Date) {
 }
 const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
+const weekKey = (week: Date) => `meetings:${week.toISOString()}`;
+
 export const RESPONSE_LABEL = { pending: "Not answered", accepted: "Accepted", tentative: "Tentative", declined: "Declined" } as const;
 
 /** Whether "Join" should be offered: from 15 minutes before the start until the end, or while a call is live. */
@@ -34,7 +37,8 @@ export function joinable(m: Pick<Row, "starts_at" | "ends_at" | "live" | "cancel
 export function MeetingsCalendar({ callsUsable, canSchedule }: { callsUsable: boolean; canSchedule: boolean }) {
   const { session } = useSession();
   const [week, setWeek] = useState(() => startOfWeek(new Date()));
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [rows, setRows] = useState<Row[] | null>(() => readCache<Row[]>(weekKey(week)) ?? null);
+  const shown = useRef(week);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const supabase = getSupabaseBrowserClient();
@@ -44,10 +48,20 @@ export function MeetingsCalendar({ callsUsable, canSchedule }: { callsUsable: bo
       p_from: week.toISOString(),
       p_to: new Date(week.getTime() + 7 * DAY).toISOString(),
     });
+    // Moved to another week meanwhile: this answer isn't for it.
+    if (shown.current !== week) return;
     if (e) return setError(friendlyError(e, "Couldn't load your meetings."));
     setError(null);
     setRows(data ?? []);
+    writeCache(weekKey(week), data ?? []);
   }, [supabase, week]);
+
+  const showWeek = (next: Date) => {
+    if (next.getTime() === week.getTime()) return;
+    shown.current = next;
+    setWeek(next);
+    setRows(readCache<Row[]>(weekKey(next)) ?? null);
+  };
 
   useEffect(() => {
     void load();
@@ -87,13 +101,13 @@ export function MeetingsCalendar({ callsUsable, canSchedule }: { callsUsable: bo
             <span className="hidden sm:inline">, {new Date(week.getTime() + 6 * DAY).getFullYear()}</span>
           </span>
           <div className="ml-auto flex items-center gap-1">
-            <button type="button" onClick={() => setWeek((w) => new Date(w.getTime() - 7 * DAY))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-600 hover:bg-ink-100" aria-label="Previous week">
+            <button type="button" onClick={() => showWeek(new Date(week.getTime() - 7 * DAY))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-600 hover:bg-ink-100" aria-label="Previous week">
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
-            <button type="button" onClick={() => setWeek(startOfWeek(new Date()))} className="h-8 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-ink-700 hover:bg-ink-100">
+            <button type="button" onClick={() => showWeek(startOfWeek(new Date()))} className="h-8 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-ink-700 hover:bg-ink-100">
               This week
             </button>
-            <button type="button" onClick={() => setWeek((w) => new Date(w.getTime() + 7 * DAY))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-600 hover:bg-ink-100" aria-label="Next week">
+            <button type="button" onClick={() => showWeek(new Date(week.getTime() + 7 * DAY))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-600 hover:bg-ink-100" aria-label="Next week">
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
