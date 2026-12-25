@@ -3,14 +3,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useCachedState } from "@/lib/session-cache";
 
 export type Poll = Tables<"polls">;
 export type PollOption = Tables<"poll_options"> & { votes: number; mine: boolean; voterIds: string[] | null };
 export type PollView = Poll & { options: PollOption[]; closed: boolean };
 
+const NONE: PollView[] = [];
+
 /** The polls of one conversation with live results (cards in the chat). */
 export function useConversationPolls(conversationId: string) {
-  const [items, setItems] = useState<PollView[]>([]);
+  const [items, setItems] = useCachedState<PollView[]>(`polls:${conversationId}`, NONE);
   const [available, setAvailable] = useState(true);
 
   const load = useCallback(async () => {
@@ -45,7 +48,7 @@ export function useConversationPolls(conversationId: string) {
       })),
     );
     setAvailable(true);
-  }, [conversationId]);
+  }, [conversationId, setItems]);
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
@@ -62,5 +65,5 @@ export function useConversationPolls(conversationId: string) {
   }, [conversationId, load]);
 
   const byMessage = useMemo(() => new Map(items.filter((i) => i.message_id).map((i) => [i.message_id!, i])), [items]);
-  return { byMessage, available, reload: load };
+  return useMemo(() => ({ byMessage, available, reload: load }), [available, byMessage, load]);
 }

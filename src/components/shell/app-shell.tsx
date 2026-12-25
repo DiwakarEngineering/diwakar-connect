@@ -30,6 +30,7 @@ function SideNavLink({ item, pathname }: { item: NavItem; pathname: string }) {
   return (
     <Link
       href={item.href}
+      prefetch={true}
       aria-current={active ? "page" : undefined}
       className={clsx(
         "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors",
@@ -63,6 +64,7 @@ function MobileNavLink({ item, pathname }: { item: NavItem; pathname: string }) 
   return (
     <Link
       href={item.href}
+      prefetch={true}
       aria-current={active ? "page" : undefined}
       className={clsx(
         "relative flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium",

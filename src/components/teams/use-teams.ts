@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { RpcRow } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
-import { useActivity } from "@/components/providers/activity-provider";
+import { useActivity, useActivityActions } from "@/components/providers/activity-provider";
+import { useSession } from "@/components/providers/session-provider";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 
 export type ChannelRow = RpcRow<"list_my_channels"> & {
   /** My own settings for this channel (Channel notifications, Pin, Hide). */
@@ -13,54 +15,64 @@ export type ChannelRow = RpcRow<"list_my_channels"> & {
   hidden?: boolean;
 };
 export type TeamRow = RpcRow<"list_teams">;
+type ChannelPref = { conversation_id: string; is_muted: boolean; is_pinned: boolean; hidden_at?: string | null };
+const NO_PREFS: ChannelPref[] = [];
+const NO_TEAMS: string[] = [];
 
 /** Channels in teams the user belongs to, grouped by team, with unread counts. */
 export function useMyChannels() {
-  // version changes when something else refreshes activity (e.g. a channel was created or renamed).
-  const { messageTick, version } = useActivity();
-  const [rows, setRows] = useState<ChannelRow[] | null>(null);
-  const [manageable, setManageable] = useState<Set<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  // The channels come from the app-wide activity data (kept live there).
+  const { channels, listError, version } = useActivity();
+  const { reload: reloadActivity } = useActivityActions();
+  const { session, isAdmin } = useSession();
+  const me = session.userId;
+  const [prefs, setPrefs] = useCachedState<ChannelPref[]>("channel-prefs", NO_PREFS);
+  const [owned, setOwned] = useCachedState<string[]>("owned-teams", NO_TEAMS);
+  const teamKey = Array.from(new Set((channels ?? []).map((c) => c.team_id))).sort().join(",");
 
-  const load = useCallback(async () => {
+  // My per-channel settings; hidden_at needs the chat-options database update.
+  const loadPrefs = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
-    const { data, error: loadError } = await supabase.rpc("list_my_channels");
-    if (loadError) {
-      setError(friendlyError(loadError, "Couldn't load your teams."));
-      return;
-    }
-    const list = data ?? [];
-    // My per-channel settings; hidden_at needs the chat-options database update.
-    const ids = list.map((r) => r.conversation_id);
-    let prefs: { conversation_id: string; is_muted: boolean; is_pinned: boolean; hidden_at?: string | null }[] = [];
-    if (ids.length) {
-      const withHidden = await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned, hidden_at").in("conversation_id", ids);
-      if (!withHidden.error) prefs = withHidden.data ?? [];
-      else prefs = (await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned").in("conversation_id", ids)).data ?? [];
-    }
-    const byConv = new Map(prefs.map((p) => [p.conversation_id, p]));
-    setRows(
-      list.map((r) => {
-        const p = byConv.get(r.conversation_id);
-        return { ...r, is_muted: !!p?.is_muted, is_pinned: !!p?.is_pinned, hidden: !!p?.hidden_at };
-      }),
-    );
-    // Which teams I can manage (owner or admin): Manage / Rename channel.
-    const teamIds = Array.from(new Set(list.map((r) => r.team_id)));
-    const checks = await Promise.all(teamIds.map(async (t) => [t, !!(await supabase.rpc("can_manage_team", { p_team: t })).data] as const));
-    setManageable(new Set(checks.filter(([, ok]) => ok).map(([t]) => t)));
-    setError(null);
-  }, []);
-
+    const withHidden = await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned, hidden_at").eq("user_id", me);
+    const data: ChannelPref[] | null = withHidden.error
+      ? (await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned").eq("user_id", me)).data
+      : withHidden.data;
+    // Only rows with something set; most have none.
+    if (data) setPrefs((prev) => reuseRows(prev, data.filter((p) => p.is_muted || p.is_pinned || p.hidden_at), (p) => p.conversation_id));
+  }, [me, setPrefs]);
   useEffect(() => {
-    void load();
-  }, [load, messageTick, version]);
+    void loadPrefs();
+  }, [loadPrefs, version]);
 
-  return { rows, manageable, error, reload: load };
+  // Which teams I can manage (owner or admin): Manage / Rename channel. One request for all teams.
+  useEffect(() => {
+    if (isAdmin || !teamKey) return;
+    void getSupabaseBrowserClient()
+      .from("team_members")
+      .select("team_id")
+      .eq("user_id", me)
+      .eq("role", "owner")
+      .then(({ data }) => data && setOwned(data.map((t) => t.team_id)));
+  }, [isAdmin, me, setOwned, teamKey]);
+
+  const rows = useMemo<ChannelRow[] | null>(() => {
+    if (!channels) return null;
+    const byConv = new Map(prefs.map((p) => [p.conversation_id, p]));
+    return channels.map((r) => {
+      const p = byConv.get(r.conversation_id);
+      return { ...r, is_muted: !!p?.is_muted, is_pinned: !!p?.is_pinned, hidden: !!p?.hidden_at };
+    });
+  }, [channels, prefs]);
+  const manageable = useMemo(() => new Set(isAdmin ? teamKey.split(",") : owned), [isAdmin, owned, teamKey]);
+  const reload = useCallback(async () => {
+    await Promise.all([reloadActivity(), loadPrefs()]);
+  }, [loadPrefs, reloadActivity]);
+
+  return { rows, manageable, error: channels === null ? listError : null, reload };
 }
 
 export function useTeamsDirectory() {
-  const [rows, setRows] = useState<TeamRow[] | null>(null);
+  const [rows, setRows] = useCachedState<TeamRow[] | null>("teams-directory", null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     const { data, error: loadError } = await getSupabaseBrowserClient().rpc("list_teams");
@@ -70,7 +82,7 @@ export function useTeamsDirectory() {
     }
     setError(null);
     setRows(data ?? []);
-  }, []);
+  }, [setRows]);
   useEffect(() => {
     void load();
   }, [load]);

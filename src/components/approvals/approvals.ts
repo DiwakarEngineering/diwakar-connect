@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useCachedState } from "@/lib/session-cache";
 
 export type ApprovalRequest = Tables<"approval_requests">;
 export type ApprovalApprover = Tables<"approval_approvers">;
@@ -38,9 +39,11 @@ export function summaryText(kind: ApprovalKind, title: string, amount: number | 
   return `${what}: ${title}${amount !== null ? ` · ${inr.format(amount)}` : ""}`;
 }
 
+const NONE: Approval[] = [];
+
 /** The approval requests of one conversation, live (cards in the chat). */
 export function useConversationApprovals(conversationId: string) {
-  const [items, setItems] = useState<Approval[]>([]);
+  const [items, setItems] = useCachedState<Approval[]>(`approvals:${conversationId}`, NONE);
   const [available, setAvailable] = useState(true);
 
   const load = useCallback(async () => {
@@ -64,7 +67,7 @@ export function useConversationApprovals(conversationId: string) {
     for (const a of approvers ?? []) byReq.set(a.request_id, [...(byReq.get(a.request_id) ?? []), a]);
     setItems((data ?? []).map((r) => ({ ...r, approvers: byReq.get(r.id) ?? [] })));
     setAvailable(true);
-  }, [conversationId]);
+  }, [conversationId, setItems]);
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
@@ -81,5 +84,5 @@ export function useConversationApprovals(conversationId: string) {
   }, [conversationId, load]);
 
   const byMessage = useMemo(() => new Map(items.filter((i) => i.message_id).map((i) => [i.message_id!, i])), [items]);
-  return { byMessage, available, reload: load };
+  return useMemo(() => ({ byMessage, available, reload: load }), [available, byMessage, load]);
 }

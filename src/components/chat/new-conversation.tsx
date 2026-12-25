@@ -13,6 +13,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Field, Input } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { useActivity } from "@/components/providers/activity-provider";
 import { Composer } from "@/components/conversation/composer";
 import { sendMessageTo } from "@/components/conversation/send-message";
 import type { SendInput } from "@/components/conversation/types";
@@ -31,6 +32,7 @@ type Suggestion =
   | { type: "department"; key: string; department: Department };
 
 const MAX_RECIPIENTS = 99;
+const NO_CONVS: Conv[] = [];
 
 /**
  * "New chat" workspace: a To: field that searches employees, existing group
@@ -51,8 +53,10 @@ export function NewConversation() {
   const [query, setQuery] = useState("");
   const [people, setPeople] = useState<Person[]>([]);
   const [searching, setSearching] = useState(false);
-  const [convs, setConvs] = useState<Conv[]>([]);
-  const [channels, setChannels] = useState<Channel[]>([]);
+  // My chats (for de-duplication and group suggestions) and channels.
+  const { chats, channels: allChannels } = useActivity();
+  const convs = chats ?? NO_CONVS;
+  const channels = useMemo(() => (allChannels ?? []).filter((x) => !x.channel_archived && !x.team_archived), [allChannels]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [active, setActive] = useState(0);
   const [focused, setFocused] = useState(true);
@@ -61,17 +65,12 @@ export function NewConversation() {
   const [checking, setChecking] = useState(false);
   const [addingDepartment, setAddingDepartment] = useState(false);
 
-  // Static lists: my chats (for de-duplication and group suggestions), channels, departments.
   useEffect(() => {
-    void Promise.all([
-      supabase.rpc("list_my_conversations", { p_limit: 300 }),
-      supabase.rpc("list_my_channels"),
-      supabase.from("departments").select("id, name").order("name"),
-    ]).then(([c, ch, d]) => {
-      setConvs(c.data ?? []);
-      setChannels((ch.data ?? []).filter((x) => !x.channel_archived && !x.team_archived));
-      setDepartments(d.data ?? []);
-    });
+    void supabase
+      .from("departments")
+      .select("id, name")
+      .order("name")
+      .then(({ data }) => setDepartments(data ?? []));
   }, [supabase]);
 
   // Live employee search.

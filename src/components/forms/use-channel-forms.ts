@@ -1,22 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useCachedState } from "@/lib/session-cache";
 import type { FormDefinition, FormValues } from "@/lib/app-forms";
 
 export type ChannelForm = { id: string; name: string; description: string | null };
 
+const NO_FORMS: ChannelForm[] = [];
+
 /** The forms a channel offers (e.g. "Daily generation" from Diwakar Suite). Empty outside channels. */
 export function useChannelForms(conversationId: string, isChannel: boolean) {
-  const [forms, setForms] = useState<ChannelForm[]>([]);
+  const [forms, setForms] = useCachedState<ChannelForm[]>(`forms:${conversationId}`, NO_FORMS);
 
   const reload = useCallback(async () => {
     if (!isChannel) return;
     const { data, error } = await getSupabaseBrowserClient().rpc("list_app_forms", { p_conversation_id: conversationId });
     // Before the forms database update is applied the function doesn't exist: no forms.
-    if (error) return setForms([]);
+    if (error) return setForms(NO_FORMS);
     setForms((data ?? []).map((f) => ({ id: f.id, name: f.name, description: f.description })));
-  }, [conversationId, isChannel]);
+  }, [conversationId, isChannel, setForms]);
 
   useEffect(() => {
     const t = setTimeout(() => void reload(), 0);
@@ -29,24 +32,26 @@ export function useChannelForms(conversationId: string, isChannel: boolean) {
 /** A post that is a form entry the viewer may correct (they filled it, own the team, or are an admin). */
 export type FormEntryRef = { messageId: string; formId: string; editCount: number };
 
+const NO_ENTRIES = new Map<string, FormEntryRef>();
+
 /**
  * The editable form entries in a channel, by post. Reloads when refreshKey changes
  * (e.g. when cards arrive or change), so a new entry gets its Edit button.
  */
 export function useFormEntries(conversationId: string, isChannel: boolean, refreshKey: unknown) {
-  const [entries, setEntries] = useState<Map<string, FormEntryRef>>(new Map());
+  const [entries, setEntries] = useCachedState<Map<string, FormEntryRef>>(`form-entries:${conversationId}`, NO_ENTRIES);
   const reload = useCallback(async () => {
     if (!isChannel) return;
     const { data, error } = await getSupabaseBrowserClient().rpc("list_app_form_entries", { p_conversation_id: conversationId });
     // Before the database update is applied the function doesn't exist: nothing to edit.
-    if (error) return setEntries(new Map());
+    if (error) return setEntries(NO_ENTRIES);
     setEntries(new Map((data ?? []).map((e) => [e.message_id, { messageId: e.message_id, formId: e.form_id, editCount: e.edit_count }])));
-  }, [conversationId, isChannel]);
+  }, [conversationId, isChannel, setEntries]);
   useEffect(() => {
     const t = setTimeout(() => void reload(), 0);
     return () => clearTimeout(t);
   }, [reload, refreshKey]);
-  return { entries, reload };
+  return useMemo(() => ({ entries, reload }), [entries, reload]);
 }
 
 /** The answers of an entry, to correct them. */

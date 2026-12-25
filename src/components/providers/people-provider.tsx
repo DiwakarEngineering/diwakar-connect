@@ -77,7 +77,22 @@ export function PeopleProvider({ children, seed }: { children: ReactNode; seed: 
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (payload) => {
         const p = payload.new as Tables<"profiles">;
         setPeople((prev) => {
-          if (!prev.has(p.id)) return prev;
+          const known = prev.get(p.id);
+          if (!known) return prev;
+          if (
+            known.display_name === p.display_name &&
+            known.avatar_path === p.avatar_path &&
+            known.title === p.title &&
+            known.availability === p.availability &&
+            known.status_message === p.status_message &&
+            known.employment_status === p.employment_status &&
+            known.department_id === p.department_id
+          ) {
+            // Only "last seen" moved (every few minutes, for everyone online): keep it
+            // for the profile card without redrawing every list that shows people.
+            known.last_seen_at = p.last_seen_at;
+            return prev;
+          }
           const next = new Map(prev);
           next.set(p.id, {
             id: p.id,

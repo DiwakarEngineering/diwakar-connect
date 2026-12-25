@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/states";
 import { useSession } from "@/components/providers/session-provider";
 import { canCreateTeams } from "@/lib/session";
 import { groupByTeam, useMyChannels, type ChannelRow } from "./use-teams";
+import { useOpenConversation } from "@/components/conversation/use-open-conversation";
 import { ChannelDialog, TeamDialog } from "./team-dialogs";
 import { WebhooksDialog } from "./webhooks-dialog";
 import { ChannelFormsDialog } from "@/components/forms/channel-forms-dialog";
@@ -27,6 +28,7 @@ export function TeamsSidebar() {
   const router = useRouter();
   const { push } = useToast();
   const { rows, manageable, error, reload } = useMyChannels();
+  const openLink = useOpenConversation();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [showHidden, setShowHidden] = useState<Set<string>>(new Set());
   const [createOpen, setCreateOpen] = useState(false);
@@ -181,6 +183,8 @@ export function TeamsSidebar() {
                         <li key={c.channel_id} className="group relative">
                           <Link
                             href={href}
+                            prefetch={false}
+                            {...openLink(href, c.conversation_id)}
                             aria-current={active ? "page" : undefined}
                             className={clsx(
                               "flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm",

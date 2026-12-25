@@ -45,7 +45,8 @@ export function PresenceProvider({ userId, children }: { userId: string; childre
     channel
       .on("presence", { event: "sync" }, () => {
         const state = channel.presenceState<Meta>();
-        setOnline(new Set(Object.keys(state)));
+        const ids = Object.keys(state);
+        setOnline((prev) => (prev.size === ids.length && ids.every((id) => prev.has(id)) ? prev : new Set(ids)));
         const next = new Map<string, PresenceActivity>();
         for (const [uid, metas] of Object.entries(state)) {
           // Any of the person's devices being in a meeting/call counts.
@@ -53,7 +54,7 @@ export function PresenceProvider({ userId, children }: { userId: string; childre
           if (all.includes("meeting")) next.set(uid, "meeting");
           else if (all.includes("call")) next.set(uid, "call");
         }
-        setActivities(next);
+        setActivities((prev) => (prev.size === next.size && Array.from(next).every(([id, a]) => prev.get(id) === a) ? prev : next));
       })
       .subscribe(async (status) => {
         setConnected(status === "SUBSCRIBED");

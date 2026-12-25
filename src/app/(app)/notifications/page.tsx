@@ -7,11 +7,12 @@ import { BellOff, CheckCheck, Settings } from "lucide-react";
 import type { Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
+import { useCachedState } from "@/lib/session-cache";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/states";
 import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/providers/session-provider";
-import { useActivity } from "@/components/providers/activity-provider";
+import { useActivity, useActivityActions } from "@/components/providers/activity-provider";
 import { NotificationItem, notificationHref } from "@/components/notifications/notification-item";
 import { useChannelHrefs } from "@/components/notifications/use-channel-hrefs";
 
@@ -19,12 +20,13 @@ const PAGE = 30;
 
 export default function NotificationsPage() {
   const { session } = useSession();
-  const { refresh, unreadNotifications } = useActivity();
+  const { unreadNotifications, notificationTick } = useActivity();
+  const { refresh } = useActivityActions();
   const { push } = useToast();
   const channelHrefs = useChannelHrefs();
-  const [items, setItems] = useState<Tables<"notifications">[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [items, setItems] = useCachedState<Tables<"notifications">[] | null>("notifications", null, !unreadOnly);
+  const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const supabase = getSupabaseBrowserClient();
@@ -48,13 +50,14 @@ export default function NotificationsPage() {
       setHasMore((data ?? []).length === PAGE);
       setItems((prev) => (before && prev ? [...prev, ...(data ?? [])] : (data ?? [])));
     },
-    [session.userId, supabase, unreadOnly],
+    [session.userId, setItems, supabase, unreadOnly],
   );
 
+  // New or changed notifications: refresh what is on screen, in one go for a burst of changes.
   useEffect(() => {
-    setItems(null);
-    void load();
-  }, [load, unreadNotifications]);
+    const handle = window.setTimeout(() => void load(), notificationTick ? 300 : 0);
+    return () => window.clearTimeout(handle);
+  }, [load, notificationTick]);
 
   async function markAll() {
     const { error: markError } = await supabase.rpc("mark_all_notifications_read");
@@ -68,6 +71,7 @@ export default function NotificationsPage() {
 
   async function markOne(n: Tables<"notifications">) {
     if (n.read_at) return;
+    setItems((list) => list?.map((x) => (x.id === n.id ? { ...x, read_at: new Date().toISOString() } : x)) ?? null);
     await supabase.from("notifications").update({ read_at: new Date().toISOString() }).eq("id", n.id);
     refresh();
   }
@@ -105,7 +109,12 @@ export default function NotificationsPage() {
               type="button"
               role="tab"
               aria-selected={unreadOnly === f.id}
-              onClick={() => setUnreadOnly(f.id)}
+              onClick={() => {
+                if (f.id === unreadOnly) return;
+                // Filter what's here at once; the server's answer follows.
+                setItems((list) => (f.id ? (list?.filter((n) => !n.read_at) ?? null) : null));
+                setUnreadOnly(f.id);
+              }}
               className={clsx(
                 "rounded-full px-3 py-1 text-xs font-medium",
                 unreadOnly === f.id ? "bg-brand-600 text-white" : "bg-ink-100 text-ink-600 hover:bg-ink-200",

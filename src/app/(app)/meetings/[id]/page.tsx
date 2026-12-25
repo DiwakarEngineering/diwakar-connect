@@ -35,7 +35,7 @@ function whenText(m: Pick<Meeting, "starts_at" | "ends_at">) {
 export default function MeetingPage() {
   const { id } = useParams<{ id: string }>();
   if (!isUuid(id)) return <EmptyState title="Meeting not found" className="h-full" />;
-  return <MeetingDetails id={id} />;
+  return <MeetingDetails key={id} id={id} />;
 }
 
 function MeetingDetails({ id }: { id: string }) {
@@ -55,22 +55,31 @@ function MeetingDetails({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const { data: m, error: e } = await supabase.from("meetings").select("*").eq("id", id).maybeSingle();
-    if (e) return setError(friendlyError(e));
-    setMeeting(m ?? null);
-    if (!m) return;
-    const [inv, manage, att, call, lob] = await Promise.all([
+    const meetingLoad = supabase
+      .from("meetings")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle()
+      .then((r) => {
+        // On screen as soon as it is here; people and attendance follow.
+        if (r.error) setError(friendlyError(r.error));
+        else setMeeting(r.data ?? null);
+        return r.data;
+      });
+    const [m, inv, manage, att, lob] = await Promise.all([
+      meetingLoad,
       supabase.from("meeting_invitees").select("*").eq("meeting_id", id),
       supabase.rpc("can_manage_meeting", { p_meeting: id }),
       supabase.rpc("meeting_attendance", { p_meeting_id: id }),
-      supabase.from("calls").select("id").eq("conversation_id", m.conversation_id).eq("status", "active").maybeSingle(),
       supabase.from("meeting_lobby").select("*").eq("meeting_id", id).eq("status", "waiting").order("created_at"),
     ]);
+    if (!m) return;
     setInvitees(inv.data ?? []);
     setCanManage(!!manage.data);
     setAttendance(att.data ?? []);
-    setLive(!!call.data);
     setLobby(lob.data ?? []);
+    const { data: call } = await supabase.from("calls").select("id").eq("conversation_id", m.conversation_id).eq("status", "active").maybeSingle();
+    setLive(!!call);
   }, [id, supabase]);
 
   useEffect(() => {

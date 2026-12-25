@@ -7,6 +7,7 @@ import { Archive, ArrowLeft, Globe2, Hash, Lock, MoreHorizontal, Pencil, Plus, T
 import type { Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
+import { useCachedState } from "@/lib/session-cache";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,7 @@ import { useToast } from "@/components/ui/toast";
 import { PeoplePicker, type PickedPerson } from "@/components/people-picker";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
-import { useActivity } from "@/components/providers/activity-provider";
+import { useActivityActions } from "@/components/providers/activity-provider";
 import { ChannelDialog, TeamDialog } from "./team-dialogs";
 
 type Data = {
@@ -39,11 +40,11 @@ type Confirm =
 export function TeamDetail({ teamId }: { teamId: string }) {
   const router = useRouter();
   const { session } = useSession();
-  const { refresh: refreshActivity } = useActivity();
+  const { refresh: refreshActivity } = useActivityActions();
   const { push } = useToast();
   const supabase = getSupabaseBrowserClient();
-  const [data, setData] = useState<Data | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
+  const [data, setData] = useCachedState<Data | null>(`team:${teamId}`, null);
+  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">(data ? "ready" : "loading");
   const [error, setError] = useState<string | null>(null);
   const [editTeam, setEditTeam] = useState(false);
   const [channelDialog, setChannelDialog] = useState<{ channel?: Tables<"channels"> } | null>(null);
@@ -54,7 +55,12 @@ export function TeamDetail({ teamId }: { teamId: string }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const { data: team, error: teamError } = await supabase.from("teams").select("*").eq("id", teamId).maybeSingle();
+    const [{ data: team, error: teamError }, channels, members, manage] = await Promise.all([
+      supabase.from("teams").select("*").eq("id", teamId).maybeSingle(),
+      supabase.from("channels").select("*").eq("team_id", teamId).order("is_general", { ascending: false }).order("name"),
+      supabase.from("team_members").select("*").eq("team_id", teamId),
+      supabase.rpc("can_manage_team", { p_team: teamId }),
+    ]);
     if (teamError) {
       setError(friendlyError(teamError));
       setStatus("error");
@@ -64,14 +70,9 @@ export function TeamDetail({ teamId }: { teamId: string }) {
       setStatus("missing");
       return;
     }
-    const [channels, members, manage] = await Promise.all([
-      supabase.from("channels").select("*").eq("team_id", teamId).order("is_general", { ascending: false }).order("name"),
-      supabase.from("team_members").select("*").eq("team_id", teamId),
-      supabase.rpc("can_manage_team", { p_team: teamId }),
-    ]);
     setData({ team, channels: channels.data ?? [], members: members.data ?? [], canManage: !!manage.data });
     setStatus("ready");
-  }, [supabase, teamId]);
+  }, [setData, supabase, teamId]);
 
   useEffect(() => {
     void load();

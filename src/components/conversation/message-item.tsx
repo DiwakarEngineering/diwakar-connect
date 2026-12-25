@@ -23,7 +23,7 @@ export type MessageItemProps = {
   reactions: Reaction[];
   attachments: Attachment[];
   /** Shown instead of the text and files (approval requests). */
-  card?: ReactNode;
+  cardFor?: (message: Message, attachments: Attachment[]) => ReactNode;
   /** Name of the app that posted the message (incoming webhooks have no person as sender). */
   appName?: string;
   replyCount: number;
@@ -122,6 +122,17 @@ function EditBox({ initial, onSave, onCancel }: { initial: string; onSave: (body
   );
 }
 
+/** Redraw a message only when something it shows has changed (mentionNames is rebuilt each time). */
+function sameProps(a: MessageItemProps, b: MessageItemProps) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof MessageItemProps>;
+  for (const k of keys) {
+    if (Object.is(a[k], b[k])) continue;
+    if (k === "mentionNames" && a.mentionNames.length === b.mentionNames.length && a.mentionNames.every((n, i) => n === b.mentionNames[i])) continue;
+    return false;
+  }
+  return true;
+}
+
 export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   const {
     message,
@@ -130,7 +141,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
     grouped,
     reactions,
     attachments,
-    card,
+    cardFor,
     appName,
     replyCount,
     parent,
@@ -160,6 +171,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
     );
   }
 
+  const card = cardFor?.(message, attachments);
   const grouped_reactions = new Map<string, string[]>();
   for (const r of reactions) grouped_reactions.set(r.emoji, [...(grouped_reactions.get(r.emoji) ?? []), r.user_id]);
 
@@ -352,7 +364,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
       ) : null}
     </div>
   );
-});
+}, sameProps);
 
 function PinnedTag() {
   return (

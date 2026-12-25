@@ -6,6 +6,8 @@ import { friendlyError } from "@/lib/errors";
 import { useSession } from "@/components/providers/session-provider";
 import { usePeopleById } from "@/components/providers/people-provider";
 import type { Tables } from "@/lib/database.types";
+import { readCache, writeCache } from "@/lib/session-cache";
+import { loadOverview, metaKey } from "./conversation-cache";
 import type { ConversationMeta } from "./types";
 
 /** What get_conversation_overview returns. */
@@ -24,6 +26,8 @@ function isMissingFunction(error: { code?: string }) {
   return error.code === "PGRST202" || error.code === "42883";
 }
 
+const NO_IDS: string[] = [];
+
 type State =
   | { status: "loading" }
   | { status: "not-found" }
@@ -33,13 +37,29 @@ type State =
 /** Loads everything the conversation header, composer and member list need. */
 export function useConversationMeta(conversationId: string) {
   const { session } = useSession();
-  const [state, setState] = useState<State>({ status: "loading" });
+  // A chat this tab opened before shows at once; the details are refreshed behind it.
+  const [state, setStateRaw] = useState<State>(() => {
+    const meta = readCache<ConversationMeta>(metaKey(conversationId));
+    return meta ? { status: "ready", meta } : { status: "loading" };
+  });
+  const setState = useCallback((next: State) => {
+    setStateRaw((prev) => {
+      // A failed refresh doesn't take away a chat that is on screen.
+      if (next.status === "error" && prev.status === "ready") return prev;
+      // Nothing changed: keep the same object, so nothing is redrawn.
+      return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+    });
+  }, []);
+  useEffect(() => {
+    if (state.status === "ready") writeCache(metaKey(conversationId), state.meta);
+    else if (state.status === "not-found") writeCache(metaKey(conversationId), undefined);
+  }, [conversationId, state]);
 
   const load = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
     // One request (needs the 20261218000100_speed migration); the step-by-step
     // queries below are kept for a database that doesn't have it yet.
-    const overview = await supabase.rpc("get_conversation_overview", { p_conversation: conversationId });
+    const overview = await loadOverview(conversationId);
     if (!overview.error) {
       const o = overview.data as Overview | null;
       if (!o || (o.conversation.kind === "channel" && !o.channel)) return setState({ status: "not-found" });
@@ -142,14 +162,13 @@ export function useConversationMeta(conversationId: string) {
         groupTitle: conversation.title,
       },
     });
-  }, [conversationId, session.userId]);
+  }, [conversationId, session.userId, setState]);
 
   useEffect(() => {
-    setState({ status: "loading" });
     void load();
   }, [load]);
 
-  const memberIds = state.status === "ready" ? state.meta.memberIds : [];
+  const memberIds = state.status === "ready" ? state.meta.memberIds : NO_IDS;
   const people = usePeopleById(memberIds);
 
   // Titles depend on cached names, so compute them here rather than in load().
@@ -173,7 +192,7 @@ export function useConversationMeta(conversationId: string) {
   }, [people, session.userId, state]);
 
   const patch = useCallback((update: Partial<ConversationMeta>) => {
-    setState((s) => (s.status === "ready" ? { status: "ready", meta: { ...s.meta, ...update } } : s));
+    setStateRaw((s) => (s.status === "ready" ? { status: "ready", meta: { ...s.meta, ...update } } : s));
   }, []);
 
   return { state: resolved, reload: load, patch };

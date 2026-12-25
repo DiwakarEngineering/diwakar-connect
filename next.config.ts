@@ -17,6 +17,11 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  experimental: {
+    // Pages hold no data of their own (the browser loads it, always fresh), so
+    // going back to a page can reuse it instead of asking the server again.
+    staleTimes: { dynamic: 300, static: 300 },
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
