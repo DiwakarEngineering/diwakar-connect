@@ -16,6 +16,7 @@ import { Avatar, EmptyState, IconButton, Loading } from "@/components/ui";
 import { PollSheet, useConversationPolls } from "@/chat/polls";
 import { useMessageCards } from "@/chat/table-card";
 import { ApprovalSheet, useConversationApprovals, type ApprovalKind } from "@/chat/approvals";
+import { AttendanceBar, useChannelAttendance } from "@/chat/attendance";
 import { AppFormSheet, FormsBar, getFormEntry, useChannelForms, useFormEntries, type ChannelForm } from "@/chat/app-forms";
 import type { FormValues } from "@/chat/app-forms-logic";
 import { Composer, type ComposerHandle } from "@/chat/composer";
@@ -62,6 +63,10 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
   // Channel forms (e.g. the Diwakar Suite daily generation form): the bar above the messages and the "+" menu.
   const channelForms = useChannelForms(meta.id, meta.kind === "channel");
   const [fillingForm, setFillingForm] = useState<ChannelForm | null>(null);
+  // Attendance from chat: my day above the messages, and a mark on each message that counted.
+  const newestSaved = api.ordered.find((m) => !m.pending && !m.failed)?.id;
+  const oldestAt = api.ordered[api.ordered.length - 1]?.created_at;
+  const attendance = useChannelAttendance(meta.id, meta.kind === "channel", newestSaved, oldestAt);
   // A daily report pasted in the message box (the WhatsApp text), to fill the form from.
   const [pastedReport, setPastedReport] = useState<string | null>(null);
   // Correcting an entry in Connect: the posts the viewer may edit, and the one being edited.
@@ -285,6 +290,13 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           }}
         />
       ) : null}
+      {attendance.view ? (
+        <AttendanceBar
+          view={attendance.view}
+          canPost={meta.canPost}
+          onMark={(action) => api.send({ body: action === "in" ? "Present" : "Leaving for the day", mentions: [], replyToId: null, files: [] })}
+        />
+      ) : null}
       {api.status === "loading" ? (
         <Loading />
       ) : api.status === "error" ? (
@@ -314,6 +326,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
             const parent = item.reply_to_id ? api.messages.get(item.reply_to_id) : undefined;
             const approval = approvals.byMessage.get(item.id);
             const poll = polls.byMessage.get(item.id);
+            const mark = attendance.markFor(item.id);
             return (
               <MessageRow
                 m={item}
@@ -328,6 +341,8 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
                 reactions={api.reactions.get(item.id) ?? NO_REACTIONS}
                 attachments={api.attachments.get(item.id) ?? NO_ATTACHMENTS}
                 receipt={receiptFor(item)}
+                attendance={mark?.label}
+                attendanceLate={mark?.late}
                 card={cards.byMessage.get(item.id)}
                 entry={formEntries.entries.get(item.id)}
                 approval={approval}

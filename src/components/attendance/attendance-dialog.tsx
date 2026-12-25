@@ -1,0 +1,419 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import clsx from "clsx";
+import { Download, X } from "lucide-react";
+import { useSession } from "@/components/providers/session-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Field, FormError, Input, Select } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/ui/toast";
+import { clockAt, hours, indiaDay, STATUS_LABEL, type AttendanceStatus } from "@/lib/attendance";
+import { friendlyError } from "@/lib/errors";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+
+type RegisterRow = {
+  user_id: string;
+  display_name: string;
+  department: string | null;
+  day: string;
+  /** Weekly off, holiday, or before attendance started here or the person joined. */
+  day_off: boolean;
+  status: AttendanceStatus | null;
+  check_in_at: string | null;
+  check_out_at: string | null;
+  corrected_by_name: string | null;
+  correction_note: string | null;
+};
+type Tab = "register" | "rules";
+
+const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const TONE = { present: "success", late: "warning", leave: "info", absent: "danger" } as const;
+const longDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** The attendance register, corrections and rules of a channel. Team owners (HR) and administrators only. */
+export function AttendanceDialog({ open, onClose, conversationId, channelName }: { open: boolean; onClose: () => void; conversationId: string; channelName: string }) {
+  const [tab, setTab] = useState<Tab | null>(null);
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const check = useCallback(async () => {
+    const { data, error: e } = await getSupabaseBrowserClient().rpc("get_attendance_settings", { p_conversation_id: conversationId });
+    if (e) return setError(friendlyError(e));
+    const enabled = !!data?.[0]?.enabled;
+    setError(null);
+    setOn(enabled);
+    setTab((t) => t ?? (enabled ? "register" : "rules"));
+  }, [conversationId]);
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => void check(), 0);
+    return () => clearTimeout(t);
+  }, [check, open]);
+
+  return (
+    <Dialog open={open} onClose={onClose} size="lg" title={`Attendance · #${channelName}`} footer={<Button onClick={onClose}>Done</Button>}>
+      <FormError message={error} />
+      {on ? (
+        <div role="tablist" aria-label="Attendance" className="mb-4 flex gap-1 border-b border-line">
+          {(["register", "rules"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              onClick={() => setTab(t)}
+              className={clsx("-mb-px border-b-2 px-3 py-2 text-sm font-medium", tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-ink-600 hover:text-ink-900")}
+            >
+              {t === "register" ? "Register" : "Rules"}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {tab === "register" && on ? <Register conversationId={conversationId} channelName={channelName} /> : null}
+      {tab === "rules" ? <Rules conversationId={conversationId} onSaved={() => void check()} /> : null}
+      {tab === null && !error ? <div className="py-6 text-sm text-ink-500">Loading...</div> : null}
+    </Dialog>
+  );
+}
+
+function Register({ conversationId, channelName }: { conversationId: string; channelName: string }) {
+  const { push } = useToast();
+  const today = indiaDay(Date.now());
+  const [day, setDay] = useState(today);
+  const [loaded, setLoaded] = useState<{ day: string; rows: RegisterRow[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [fixing, setFixing] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  const load = useCallback(async () => {
+    const { data, error: e } = await getSupabaseBrowserClient().rpc("attendance_register", { p_conversation_id: conversationId, p_from: day, p_to: day });
+    if (e) return setError(friendlyError(e));
+    setError(null);
+    setLoaded({ day, rows: (data ?? []) as RegisterRow[] });
+  }, [conversationId, day]);
+  useEffect(() => {
+    const t = setTimeout(() => void load(), 0);
+    return () => clearTimeout(t);
+  }, [load]);
+
+  const rows = loaded?.day === day ? loaded.rows : null;
+  const count = (s: AttendanceStatus) => rows?.filter((r) => r.status === s).length ?? 0;
+  const here = count("present") + count("late");
+  const expected = rows?.filter((r) => r.status || !r.day_off).length ?? 0;
+
+  async function exportMonth() {
+    setExporting(true);
+    try {
+      const month = day.slice(0, 7);
+      const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+      const { data, error: e } = await getSupabaseBrowserClient().rpc("attendance_register", { p_conversation_id: conversationId, p_from: `${month}-01`, p_to: last });
+      if (e) throw new Error(friendlyError(e));
+      const [{ buildXlsx }, { downloadBlob }] = await Promise.all([import("@/lib/xlsx"), import("@/lib/table-snapshot")]);
+      const file = buildXlsx(monthTable((data ?? []) as RegisterRow[], month, channelName));
+      downloadBlob(new Blob([file as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `attendance-${month}.xlsx`);
+    } catch (e) {
+      push({ tone: "error", title: "Couldn't make the Excel file", description: e instanceof Error ? e.message : undefined });
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Day" className="w-44">
+          <Input type="date" value={day} max={today} onChange={(e) => e.target.value && e.target.value <= today && setDay(e.target.value)} />
+        </Field>
+        <div className="flex-1" />
+        <Button loading={exporting} onClick={() => void exportMonth()}>
+          <Download className="h-4 w-4" aria-hidden="true" /> <span className="ml-1.5">Month in Excel</span>
+        </Button>
+      </div>
+      <FormError message={error} />
+      {rows ? (
+        <p className="text-sm text-ink-700" role="status">
+          <span className="font-semibold">{longDay(day)}</span>
+          {expected === 0 ? " · no attendance needed" : ` · ${here} of ${expected} at work (${Math.round((here / expected) * 100)}%)`}
+          {` · Present ${count("present")} · Late ${count("late")} · Leave ${count("leave")} · Absent ${count("absent")} · Not marked ${rows.filter((r) => !r.status && !r.day_off).length}`}
+        </p>
+      ) : null}
+      {rows === null ? (
+        error ? null : <div className="py-6 text-sm text-ink-500">Loading...</div>
+      ) : (
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {rows.map((r) => (
+            <li key={r.user_id} className="px-3 py-2.5">
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-ink-900">{r.display_name}</div>
+                  <div className="truncate text-xs text-ink-500">
+                    {[
+                      r.department,
+                      r.check_in_at ? `In ${clockAt(r.check_in_at)}` : null,
+                      r.check_out_at ? `Out ${clockAt(r.check_out_at)}` : null,
+                      r.check_in_at && r.check_out_at ? hours(Math.round((Date.parse(r.check_out_at) - Date.parse(r.check_in_at)) / 60_000)) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                  {r.correction_note ? (
+                    <div className="text-xs text-ink-500">
+                      Corrected{r.corrected_by_name ? ` by ${r.corrected_by_name}` : ""}: {r.correction_note}
+                    </div>
+                  ) : null}
+                </div>
+                <Badge tone={r.status ? TONE[r.status] : "neutral"}>{r.status ? STATUS_LABEL[r.status] : r.day_off ? "Not needed" : "Not marked"}</Badge>
+                <Button size="sm" variant="ghost" aria-label={`Correct ${r.display_name}`} onClick={() => setFixing(fixing === r.user_id ? null : r.user_id)}>
+                  Correct
+                </Button>
+              </div>
+              {fixing === r.user_id ? (
+                <Correction
+                  key={`${r.user_id}-${day}`}
+                  conversationId={conversationId}
+                  row={r}
+                  onCancel={() => setFixing(null)}
+                  onSaved={() => {
+                    setFixing(null);
+                    void load();
+                  }}
+                />
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Correction({ conversationId, row, onCancel, onSaved }: { conversationId: string; row: RegisterRow; onCancel: () => void; onSaved: () => void }) {
+  const [status, setStatus] = useState<AttendanceStatus>(row.status ?? "present");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function save() {
+    if (!note.trim()) return setError("Write the reason for the correction.");
+    setBusy(true);
+    const { error: e } = await getSupabaseBrowserClient().rpc("correct_attendance", { p_conversation_id: conversationId, p_user_id: row.user_id, p_day: row.day, p_status: status, p_note: note.trim() });
+    setBusy(false);
+    if (e) return setError(friendlyError(e));
+    onSaved();
+  }
+  return (
+    <div className="mt-2 space-y-2 rounded-lg bg-canvas p-3">
+      <FormError message={error} />
+      <div className="grid gap-3 sm:grid-cols-[9rem_1fr]">
+        <Field label="Change to">
+          <Select value={status} onChange={(e) => setStatus(e.target.value as AttendanceStatus)}>
+            {(Object.keys(STATUS_LABEL) as AttendanceStatus[]).map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABEL[s]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Reason" hint={`${row.display_name} is told, and the change is logged.`}>
+          <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Was at the Bhojusar site" />
+        </Field>
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button size="sm" variant="primary" loading={busy} onClick={() => void save()}>
+          Save correction
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[] };
+// The times proposed in the Suite and Connect roadmap; HR can change them here.
+const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "10:15", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [] };
+
+function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: () => void }) {
+  const { push } = useToast();
+  const { isAdmin } = useSession();
+  const [form, setForm] = useState<RulesForm | null>(null);
+  const [wasOn, setWasOn] = useState(false);
+  const [holiday, setHoliday] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let gone = false;
+    void getSupabaseBrowserClient()
+      .rpc("get_attendance_settings", { p_conversation_id: conversationId })
+      .then(({ data, error: e }) => {
+        if (gone) return;
+        if (e) return setError(friendlyError(e));
+        const s = data?.[0];
+        setWasOn(!!s?.enabled);
+        const hm = (t: string) => t.slice(0, 5);
+        setForm(
+          s
+            ? { enabled: s.enabled, from: hm(s.checkin_from), present: hm(s.present_until), late: hm(s.late_until), out: s.checkout_enabled, outFrom: hm(s.checkout_from), outUntil: hm(s.checkout_until), days: s.work_days, holidays: s.holidays }
+            : PROPOSED,
+        );
+      });
+    return () => {
+      gone = true;
+    };
+  }, [conversationId]);
+
+  const set = (patch: Partial<RulesForm>) => setForm((f) => (f ? { ...f, ...patch } : f));
+  const holidays = useMemo(() => [...(form?.holidays ?? [])].sort(), [form?.holidays]);
+
+  if (!form) return error ? <FormError message={error} /> : <div className="py-6 text-sm text-ink-500">Loading...</div>;
+  if (!wasOn && !isAdmin) return <p className="py-4 text-sm text-ink-700">Attendance is off in this channel. Ask an administrator to turn it on; after that you can change its rules here.</p>;
+
+  async function save() {
+    if (!form) return;
+    setBusy(true);
+    const { error: e } = await getSupabaseBrowserClient().rpc("save_attendance_settings", {
+      p_conversation_id: conversationId,
+      p_enabled: form.enabled,
+      p_checkin_from: form.from,
+      p_present_until: form.present,
+      p_late_until: form.late,
+      p_checkout_enabled: form.out,
+      p_checkout_from: form.outFrom,
+      p_checkout_until: form.outUntil,
+      p_work_days: form.days,
+      p_holidays: holidays,
+    });
+    setBusy(false);
+    if (e) return setError(friendlyError(e));
+    setError(null);
+    setWasOn(form.enabled);
+    push({ tone: "success", title: form.enabled ? "Attendance rules saved" : "Attendance is off in this channel" });
+    onSaved();
+  }
+  const time = (label: string, key: "from" | "present" | "late" | "outFrom" | "outUntil") => (
+    <Field label={label}>
+      <Input type="time" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
+    </Field>
+  );
+
+  return (
+    <div className="space-y-4">
+      <FormError message={error} />
+      <Switch
+        checked={form.enabled}
+        onChange={(enabled) => set({ enabled })}
+        label="Attendance is marked in this channel"
+        description="A member's first message in the check-in window marks them for the day. Times are India time."
+      />
+      <div className="grid gap-3 sm:grid-cols-3">
+        {time("Check-in opens", "from")}
+        {time("Present until", "present")}
+        {time("Late until", "late")}
+      </div>
+      <Switch checked={form.out} onChange={(out) => set({ out })} label="Record check-out" description="The first message in this window records when the person left. It is never required." />
+      {form.out ? (
+        <div className="grid gap-3 sm:grid-cols-3">
+          {time("Check-out from", "outFrom")}
+          {time("Check-out until", "outUntil")}
+        </div>
+      ) : null}
+      <fieldset>
+        <legend className="mb-1.5 text-sm font-medium text-ink-800">Working days</legend>
+        <div className="flex flex-wrap gap-2">
+          {WEEK.map((name, i) => {
+            const d = i + 1;
+            const checked = form.days.includes(d);
+            return (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={checked}
+                onClick={() => set({ days: checked ? form.days.filter((x) => x !== d) : [...form.days, d].sort() })}
+                className={clsx("rounded-full border px-3 py-1 text-sm font-medium", checked ? "border-brand-600 bg-brand-50 text-brand-800" : "border-line bg-white text-ink-500")}
+              >
+                {name}
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
+      <div>
+        <div className="flex items-end gap-2">
+          <Field label="Holidays" className="w-44">
+            <Input type="date" value={holiday} onChange={(e) => setHoliday(e.target.value)} />
+          </Field>
+          <Button
+            disabled={!holiday}
+            onClick={() => {
+              set({ holidays: Array.from(new Set([...form.holidays, holiday])) });
+              setHoliday("");
+            }}
+          >
+            Add holiday
+          </Button>
+        </div>
+        {holidays.length ? (
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {holidays.map((h) => (
+              <li key={h} className="inline-flex items-center gap-1 rounded-full bg-ink-100 py-1 pl-3 pr-1.5 text-xs font-medium text-ink-700">
+                {longDay(h)}
+                <button type="button" aria-label={`Remove ${longDay(h)}`} onClick={() => set({ holidays: form.holidays.filter((x) => x !== h) })} className="rounded-full p-0.5 hover:bg-ink-200">
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+      <div className="flex justify-end">
+        <Button variant="primary" loading={busy} onClick={() => void save()}>
+          Save rules
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const SHORT = { present: "P", late: "L", leave: "LV", absent: "A" } as const;
+
+/** One row per person, one column per day, then the totals. */
+function monthTable(rows: RegisterRow[], month: string, channelName: string) {
+  const days = Array.from(new Set(rows.map((r) => r.day))).sort();
+  const people = new Map<string, RegisterRow[]>();
+  for (const r of rows) people.set(r.user_id, [...(people.get(r.user_id) ?? []), r]);
+  const title = new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  return {
+    sheetName: `Attendance ${month}`,
+    title: `Attendance · ${title}`,
+    subtitle: `#${channelName}`,
+    columns: [
+      { header: "Name" },
+      { header: "Department" },
+      ...days.map((d) => ({ header: String(Number(d.slice(8))), align: "center" as const })),
+      ...["Present", "Late", "Leave", "Absent", "Not marked"].map((header) => ({ header, align: "right" as const })),
+    ],
+    rows: Array.from(people.values()).map((list) => {
+      const byDay = new Map(list.map((r) => [r.day, r]));
+      const total = (s: AttendanceStatus) => String(list.filter((r) => r.status === s).length);
+      return [
+        list[0]!.display_name,
+        list[0]!.department ?? "",
+        ...days.map((d) => {
+          const r = byDay.get(d);
+          return r?.status ? SHORT[r.status] : r?.day_off ? "–" : "";
+        }),
+        total("present"),
+        total("late"),
+        total("leave"),
+        total("absent"),
+        String(list.filter((r) => !r.status && !r.day_off).length),
+      ];
+    }),
+    tones: { L: "warn" as const, A: "bad" as const, P: "good" as const },
+    footer: "P present · L late · LV leave · A absent · – not needed (day off, or before attendance started) · empty: not marked. Times and corrections are in Diwakar Connect.",
+  };
+}
