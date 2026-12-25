@@ -49,6 +49,38 @@ Measured in the local preview with 120 ms added to every request:
 
 No database update is needed for this pass.
 
+## Phone app 1.4.5 (25 December 2026)
+
+The same fixes as the website, plus a few that only matter on a phone. The new version has to be
+installed; no database or website update is needed.
+
+| Problem | Fixed |
+|---|---|
+| Opening the app waited for sign-in, profile and lists, one after another, behind an empty screen | Opens straight to the lists from last time, then refreshes them. The account is still checked: a suspended person is stopped as soon as the server answers |
+| Opening a chat loaded the details, then the messages | Loaded together, starting at the tap |
+| Going back to a chat loaded it again behind a spinner | Shown at once from memory, then refreshed; anything edited or deleted meanwhile is corrected |
+| The chat list, Teams, Calls and each call screen loaded their own copy of the lists, and Teams asked once per team who manages it | One shared copy (`providers/activity.tsx`); one request for all teams |
+| Every message was redrawn when one arrived, and the whole list whenever anyone came online | Only the rows that changed (`chat/message-row.tsx`); typing stays inside the message box (`chat/composer.tsx`) |
+| Pictures were downloaded again whenever their link was renewed; one request per picture | Kept on the phone under their own name; one request for all links |
+| Several files uploaded one by one | Three at a time |
+| The first live connections joined before the sign-in was known, so they were refused or silent until a retry | They wait for the sign-in (`lib/supabase.ts`) |
+
+What is kept on the phone (`lib/session-cache.ts`): the chat, channel, meeting and people lists, my
+profile and picture links, in the app's private cache folder, which is not part of the phone's cloud
+backup. Conversations are only kept in memory. All of it is deleted on sign-out, on suspension, and
+ignored after 7 days without use.
+
+Measured in a browser build of the app with 120 ms added to every request:
+
+| Action | 1.4.4 | 1.4.5 |
+|---|---|---|
+| Open the app to the chat list | 1.81 s | 0.45 s |
+| Open a chat | 0.68 s | 0.36 s |
+| Open the same chat again | 0.35 s | 0.03 s |
+| Open a channel | 0.34 s | 0.21 s |
+| Open a chat from People | 0.58 s | 0.22 s |
+| Five messages arriving | 17 requests | 9 requests |
+
 ## To release
 
 1. Apply the database update `supabase/migrations/20261218000100_speed.sql` (after the two

@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type T
 import { Image } from "expo-image";
 import type { Enums } from "@/lib/database.types";
 import { initials } from "@/lib/format";
-import { useSignedUrl } from "@/lib/storage";
+import { AVATAR_TTL, imageSource, useSignedUrl } from "@/lib/storage";
 import { usePresenceState } from "@/providers/presence";
 import { colors, paletteFor } from "@/theme";
 import { PresenceIcon } from "./presence-icon";
@@ -30,7 +30,7 @@ export function Avatar({
   profileCard?: boolean;
 }) {
   const px = SIZES[size];
-  const url = useSignedUrl("avatars", path, 3600);
+  const url = useSignedUrl("avatars", path, AVATAR_TTL);
   const presence = usePresenceState(userId, availability);
   const [bg, fg] = paletteFor(userId ?? name);
   const [open, setOpen] = useState(false);
@@ -38,7 +38,7 @@ export function Avatar({
   const picture = (
     <View style={{ width: px, height: px }} accessible={false}>
       {url ? (
-        <Image source={{ uri: url }} style={{ width: px, height: px, borderRadius: px / 2 }} contentFit="cover" />
+        <Image source={imageSource("avatars", path, url)} style={{ width: px, height: px, borderRadius: px / 2 }} contentFit="cover" />
       ) : (
         <View style={{ width: px, height: px, borderRadius: px / 2, backgroundColor: bg, alignItems: "center", justifyContent: "center" }}>
           <Text style={{ color: fg, fontWeight: "700", fontSize: px * 0.36 }}>{initials(name)}</Text>

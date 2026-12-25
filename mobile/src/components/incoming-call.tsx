@@ -3,8 +3,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import { Phone, Video } from "lucide-react-native";
 import { initials } from "@/lib/format";
-import { useSignedUrl } from "@/lib/storage";
-import { useActivity } from "@/providers/activity";
+import { AVATAR_TTL, imageSource, useSignedUrl } from "@/lib/storage";
+import { useRinging } from "@/providers/activity";
 import { usePeopleById } from "@/providers/people";
 import { colors } from "@/theme";
 import { Avatar } from "./ui";
@@ -17,10 +17,10 @@ const LOGO = require("../../assets/images/icon.png");
  * with video, answer with audio only, or decline.
  */
 export function IncomingCallOverlay() {
-  const { incoming, answer, decline } = useActivity();
+  const { incoming, answer, decline } = useRinging();
   const people = usePeopleById([incoming?.actorId]);
   const caller = incoming?.actorId ? people.get(incoming.actorId) : undefined;
-  const photo = useSignedUrl("avatars", caller?.avatar_path, 3600);
+  const photo = useSignedUrl("avatars", caller?.avatar_path, AVATAR_TTL);
   if (!incoming) return null;
   const name = caller?.display_name ?? "A colleague";
   const video = incoming.media === "video";
@@ -29,7 +29,7 @@ export function IncomingCallOverlay() {
       <View style={st.root}>
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {photo ? (
-            <Image source={{ uri: photo }} style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} contentFit="cover" blurRadius={40} />
+            <Image source={imageSource("avatars", caller?.avatar_path, photo)} style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} contentFit="cover" blurRadius={40} />
           ) : (
             <View style={st.bigInitialsWrap}>
               <Text style={st.bigInitials}>{initials(name)}</Text>

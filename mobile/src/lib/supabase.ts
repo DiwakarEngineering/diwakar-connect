@@ -55,6 +55,31 @@ export const supabase = createClient<Database>(config.supabaseUrl, config.supaba
   },
 });
 
+// Live updates join once the sign-in token is known. The app can now be on
+// screen before that (it opens with what was saved), and a channel that joins
+// without the token is refused or silent until it tries again.
+let tokenKnown = false;
+const tokenLoaded = supabase.realtime
+  .setAuth()
+  .catch(() => undefined)
+  .then(() => {
+    tokenKnown = true;
+  });
+const createChannel = supabase.channel.bind(supabase);
+supabase.channel = (name, options) => {
+  const channel = createChannel(name, options);
+  const subscribe = channel.subscribe.bind(channel);
+  channel.subscribe = (callback, timeout) => {
+    if (tokenKnown) return subscribe(callback, timeout);
+    void tokenLoaded.then(() => {
+      // Its screen may have closed meanwhile.
+      if (supabase.getChannels().includes(channel)) subscribe(callback, timeout);
+    });
+    return channel;
+  };
+  return channel;
+};
+
 // Refresh the session only while the app is in the foreground (Supabase's recommendation for React Native).
 if (Platform.OS !== "web") {
   AppState.addEventListener("change", (state) => {

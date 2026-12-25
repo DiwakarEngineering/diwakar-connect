@@ -1,59 +1,65 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Alert, Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { Bell, BellOff, Eye, EyeOff, Hash, Info, Link, Lock, Pin, PinOff, Settings, Users } from "lucide-react-native";
-import type { RpcRow } from "@/lib/database.types";
+import { loadChannelSettings, type ChannelPrefs } from "@/lib/channel-settings";
+import { openChat } from "@/lib/open-chat";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
-import { useActivity } from "@/providers/activity";
+import { useActivityActions, useLists, type ChannelRow } from "@/providers/activity";
+import { useSession } from "@/providers/session";
 import { CountBadge, EmptyState, Loading } from "@/components/ui";
 import { ActionSheet, type SheetAction } from "@/components/action-sheet";
 import { config } from "@/lib/config";
 import { colors } from "@/theme";
 
-type Channel = RpcRow<"list_my_channels"> & { is_muted?: boolean; is_pinned?: boolean; hidden?: boolean };
+type Channel = ChannelRow & { is_muted: boolean; is_pinned: boolean; hidden: boolean };
+const NONE: string[] = [];
 
 /** My teams and their channels (department and project teams), with unread counts. */
 export default function Teams() {
-  const { messageTick } = useActivity();
-  const [rows, setRows] = useState<Channel[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { userId, isAdmin } = useSession();
+  const { channels, listError } = useLists();
+  const { reload, refresh } = useActivityActions();
+  // My own settings per channel: muted, pinned, hidden (hidden needs the latest database update).
+  const [prefs, setPrefs] = useCachedState<ChannelPrefs[] | null>("channel-prefs", null);
+  // Teams I own get "Manage channel"; administrators get it everywhere (same as the website).
+  const [owned, setOwned] = useCachedState<string[]>("managed-teams", NONE);
   const [refreshing, setRefreshing] = useState(false);
   const [menu, setMenu] = useState<Channel | null>(null);
   const [showHidden, setShowHidden] = useState(false);
-  const [manageable, setManageable] = useState<Set<string>>(new Set());
 
-  const load = useCallback(async () => {
-    const { data, error: e } = await supabase.rpc("list_my_channels");
-    if (e) return setError(friendlyError(e, "Couldn't load your teams."));
-    setError(null);
-    const list = (data ?? []).filter((c) => !c.channel_archived && !c.team_archived);
-    // My own settings per channel: muted, pinned, hidden (hidden needs the latest database update).
-    const ids = list.map((c) => c.conversation_id);
-    let prefs: { conversation_id: string; is_muted: boolean; is_pinned: boolean; hidden_at?: string | null }[] = [];
-    if (ids.length) {
-      const withHidden = await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned, hidden_at").in("conversation_id", ids);
-      prefs = withHidden.error ? ((await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned").in("conversation_id", ids)).data ?? []) : (withHidden.data ?? []);
-    }
+  const loadMine = useCallback(async () => {
+    const mine = await loadChannelSettings(userId);
+    // Never leave the channels waiting for these settings.
+    setPrefs((prev) => (mine.prefs ? reuseRows(prev, mine.prefs, (p) => p.conversation_id) : (prev ?? [])));
+    if (mine.owned) setOwned(mine.owned);
+  }, [setOwned, setPrefs, userId]);
+
+  const rows = useMemo<Channel[] | null>(() => {
+    if (!channels || !prefs) return null;
     const byId = new Map(prefs.map((p) => [p.conversation_id, p]));
-    // Teams I own or administer get "Manage channel" (same as the website).
-    const teamIds = Array.from(new Set(list.map((c) => c.team_id)));
-    void Promise.all(teamIds.map(async (t) => [t, !!(await supabase.rpc("can_manage_team", { p_team: t })).data] as const)).then((checks) =>
-      setManageable(new Set(checks.filter(([, ok]) => ok).map(([t]) => t))),
-    );
-    setRows(list.map((c) => ({ ...c, is_muted: byId.get(c.conversation_id)?.is_muted ?? false, is_pinned: byId.get(c.conversation_id)?.is_pinned ?? false, hidden: !!byId.get(c.conversation_id)?.hidden_at })));
-  }, []);
+    return channels
+      .filter((c) => !c.channel_archived && !c.team_archived)
+      .map((c) => {
+        const p = byId.get(c.conversation_id);
+        return { ...c, is_muted: p?.is_muted ?? false, is_pinned: p?.is_pinned ?? false, hidden: !!p?.hidden_at };
+      });
+  }, [channels, prefs]);
 
   async function setPref(c: Channel, patch: { p_is_muted?: boolean; p_is_pinned?: boolean }) {
     const { error: e } = await supabase.rpc("set_conversation_preferences", { p_conversation_id: c.conversation_id, ...patch });
     if (e) return Alert.alert("Couldn't save", friendlyError(e));
-    await load();
+    refresh();
+    await loadMine();
   }
 
   async function setHidden(c: Channel, hidden: boolean) {
     const { error: e } = await supabase.rpc("hide_conversation", { p_conversation_id: c.conversation_id, p_hidden: hidden });
     if (e) return Alert.alert(hidden ? "Couldn't hide the channel" : "Couldn't show the channel", /main channel/i.test(e.message) ? "A team's main channel can't be hidden." : friendlyError(e));
-    await load();
+    refresh();
+    await loadMine();
   }
 
   const actionsFor = (c: Channel): SheetAction[] => {
@@ -72,7 +78,7 @@ export default function Teams() {
           : { label: "Hide", icon: <EyeOff size={20} color={colors.ink600} />, onPress: () => void setHidden(c, true) },
       );
     list.push(
-      manageable.has(c.team_id)
+      isAdmin || owned.includes(c.team_id)
         ? { label: "Manage channel", icon: <Settings size={20} color={colors.ink600} />, onPress: () => router.push({ pathname: "/manage-channel/[id]", params: { id: c.channel_id } }) }
         : { label: "Channel info", icon: <Info size={20} color={colors.ink600} />, onPress: () => router.push({ pathname: "/manage-channel/[id]", params: { id: c.channel_id } }) },
     );
@@ -87,28 +93,29 @@ export default function Teams() {
 
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load]),
+      refresh();
+      void loadMine();
+    }, [loadMine, refresh]),
   );
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch: state is set when the request resolves
-    if (messageTick) void load();
-  }, [load, messageTick]);
 
-  if (error && !rows) return <EmptyState title="Couldn't load teams" description={error} />;
+  const { sections, hiddenCount } = useMemo(() => {
+    const byTeam = new Map<string, { title: string; data: Channel[] }>();
+    for (const c of rows ?? []) {
+      if (c.hidden && !showHidden) continue;
+      const t = byTeam.get(c.team_id) ?? { title: c.team_name, data: [] };
+      t.data.push(c);
+      byTeam.set(c.team_id, t);
+    }
+    return {
+      hiddenCount: (rows ?? []).filter((c) => c.hidden).length,
+      sections: Array.from(byTeam.values())
+        .sort((a, b) => a.title.localeCompare(b.title))
+        .map((t) => ({ ...t, data: t.data.sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned) || Number(b.is_general) - Number(a.is_general) || a.channel_name.localeCompare(b.channel_name)) })),
+    };
+  }, [rows, showHidden]);
+
+  if (listError && !rows) return <EmptyState title="Couldn't load teams" description={listError} />;
   if (!rows) return <Loading />;
-
-  const hiddenCount = rows.filter((c) => c.hidden).length;
-  const byTeam = new Map<string, { title: string; data: Channel[] }>();
-  for (const c of rows) {
-    if (c.hidden && !showHidden) continue;
-    const t = byTeam.get(c.team_id) ?? { title: c.team_name, data: [] };
-    t.data.push(c);
-    byTeam.set(c.team_id, t);
-  }
-  const sections = Array.from(byTeam.values())
-    .sort((a, b) => a.title.localeCompare(b.title))
-    .map((t) => ({ ...t, data: t.data.sort((a, b) => Number(!!b.is_pinned) - Number(!!a.is_pinned) || Number(b.is_general) - Number(a.is_general) || a.channel_name.localeCompare(b.channel_name)) }));
 
   return (
     <>
@@ -123,7 +130,7 @@ export default function Teams() {
           colors={[colors.brand600]}
           onRefresh={async () => {
             setRefreshing(true);
-            await load();
+            await Promise.all([reload(), loadMine()]);
             setRefreshing(false);
           }}
         />
@@ -146,29 +153,36 @@ export default function Teams() {
           <Text style={st.sectionTitle}>{section.title}</Text>
         </View>
       )}
-      renderItem={({ item }) => (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push({ pathname: "/chat/[id]", params: { id: item.conversation_id } })}
-          onLongPress={() => setMenu(item)}
-          delayLongPress={300}
-          accessibilityHint="Long-press for channel options"
-          style={({ pressed }) => [st.row, pressed && { backgroundColor: colors.canvas }, item.hidden && { opacity: 0.55 }]}
-        >
-          {item.channel_visibility === "private" ? <Lock size={18} color={colors.ink500} /> : <Hash size={18} color={colors.ink500} />}
-          <Text style={[st.name, item.unread_count > 0 && { fontWeight: "700", color: colors.ink900 }]} numberOfLines={1}>
-            {item.channel_name}
-          </Text>
-          {item.is_pinned ? <Pin size={14} color={colors.ink400} accessibilityLabel="Pinned" /> : null}
-          {item.is_muted ? <BellOff size={14} color={colors.ink400} accessibilityLabel="Muted" /> : null}
-          <CountBadge count={item.unread_count} />
-        </Pressable>
-      )}
+      renderItem={({ item }) => <ChannelItem c={item} onLongPress={setMenu} />}
     />
     <ActionSheet visible={!!menu} title={menu ? `# ${menu.channel_name}` : undefined} onClose={() => setMenu(null)} actions={menu ? actionsFor(menu) : []} />
     </>
   );
 }
+
+const ChannelItem = memo(
+  function ChannelItem({ c, onLongPress }: { c: Channel; onLongPress: (c: Channel) => void }) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => openChat(c.conversation_id)}
+        onLongPress={() => onLongPress(c)}
+        delayLongPress={300}
+        accessibilityHint="Long-press for channel options"
+        style={({ pressed }) => [st.row, pressed && { backgroundColor: colors.canvas }, c.hidden && { opacity: 0.55 }]}
+      >
+        {c.channel_visibility === "private" ? <Lock size={18} color={colors.ink500} /> : <Hash size={18} color={colors.ink500} />}
+        <Text style={[st.name, c.unread_count > 0 && { fontWeight: "700", color: colors.ink900 }]} numberOfLines={1}>
+          {c.channel_name}
+        </Text>
+        {c.is_pinned ? <Pin size={14} color={colors.ink400} accessibilityLabel="Pinned" /> : null}
+        {c.is_muted ? <BellOff size={14} color={colors.ink400} accessibilityLabel="Muted" /> : null}
+        <CountBadge count={c.unread_count} />
+      </Pressable>
+    );
+  },
+  (a, b) => a.onLongPress === b.onLongPress && reuseRows([a.c], [b.c], (c) => c.channel_id)[0] === a.c,
+);
 
 const st = StyleSheet.create({
   section: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 18, paddingBottom: 6, backgroundColor: colors.white },

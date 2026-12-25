@@ -1,10 +1,10 @@
 import { Tabs } from "expo-router";
 import { CircleUserRound, Contact, MessageSquare, Phone, Users } from "lucide-react-native";
-import { useActivity } from "@/providers/activity";
+import { useBadges } from "@/providers/activity";
 import { colors } from "@/theme";
 
 export default function TabsLayout() {
-  const { unreadChats, unreadNotifications } = useActivity();
+  const { unreadChats, unreadNotifications } = useBadges();
   return (
     <Tabs
       screenOptions={{

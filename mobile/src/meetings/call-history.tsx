@@ -1,11 +1,14 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Trash2, Video } from "lucide-react-native";
 import type { Tables } from "@/lib/database.types";
 import { duration, listTime } from "@/lib/format";
+import { openChat } from "@/lib/open-chat";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
+import { useLists } from "@/providers/activity";
 import { usePeopleById } from "@/providers/people";
 import { Avatar, EmptyState, Loading } from "@/components/ui";
 import { ActionSheet } from "@/components/action-sheet";
@@ -16,18 +19,18 @@ type Row = Tables<"calls"> & { joined: boolean };
 /** Call history: calls in my chats (RLS), whether I joined, live calls to rejoin. */
 export function CallHistory() {
   const { userId } = useSession();
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [titles, setTitles] = useState<Map<string, { title: string; other: string | null }>>(new Map());
+  const { chats } = useLists();
+  const [rows, setRows] = useCachedState<Row[] | null>("calls", null);
+  const titles = useMemo(() => new Map((chats ?? []).map((c) => [c.conversation_id, { title: c.title, other: c.other_user_id }])), [chats]);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [editable, setEditable] = useState(false);
   const [menu, setMenu] = useState<Row | null>(null);
 
   const load = useCallback(async () => {
-    const [calls, mine, convs, hidden] = await Promise.all([
+    const [calls, mine, hidden] = await Promise.all([
       supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(150),
       supabase.from("call_participants").select("call_id").eq("user_id", userId).limit(500),
-      supabase.rpc("list_my_conversations", { p_limit: 300 }),
       supabase.from("call_history_hidden").select("call_id").limit(2000),
     ]);
     if (calls.error) return setError(friendlyError(calls.error, "Couldn't load call history."));
@@ -35,15 +38,13 @@ export function CallHistory() {
     // Calls I deleted from my history (needs the call history database update).
     const gone = new Set((hidden.data ?? []).map((h) => h.call_id));
     setEditable(!hidden.error);
-    setRows(
-      (calls.data ?? [])
-        .filter((c) => !gone.has(c.id))
-        .slice(0, 100)
-        .map((c) => ({ ...c, joined: joined.has(c.id) })),
-    );
-    setTitles(new Map((convs.data ?? []).map((c) => [c.conversation_id, { title: c.title, other: c.other_user_id }])));
+    const list = (calls.data ?? [])
+      .filter((c) => !gone.has(c.id))
+      .slice(0, 100)
+      .map((c) => ({ ...c, joined: joined.has(c.id) }));
+    setRows((prev) => reuseRows(prev, list, (c) => c.id));
     setError(null);
-  }, [userId]);
+  }, [setRows, userId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -111,7 +112,7 @@ export function CallHistory() {
           <View style={st.row}>
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.push({ pathname: "/chat/[id]", params: { id: item.conversation_id } })}
+              onPress={() => openChat(item.conversation_id)}
               onLongPress={editable && item.status === "ended" ? () => setMenu(item) : undefined}
               delayLongPress={300}
               style={({ pressed }) => [st.main, pressed && { opacity: 0.6 }]}

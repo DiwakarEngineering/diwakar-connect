@@ -1,21 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { router, Stack, useFocusEffect } from "expo-router";
+import { router, Stack } from "expo-router";
 import { BellOff, CheckCheck, EyeOff, Hash, Link2, MailWarning, MessageSquarePlus, Pin, PinOff, Search, Star, StarOff, Trash2, Users, Bell } from "lucide-react-native";
 import { config } from "@/lib/config";
-import type { RpcRow } from "@/lib/database.types";
 import { listTime } from "@/lib/format";
+import { openChat } from "@/lib/open-chat";
 import { friendlyError, supabase } from "@/lib/supabase";
+import { forgetConversation } from "@/chat/conversation-cache";
 import { useSession } from "@/providers/session";
-import { usePeopleById } from "@/providers/people";
-import { useActivity } from "@/providers/activity";
+import { usePeopleById, type Person } from "@/providers/people";
+import { useActivityActions, useLists, type ChatRow as Row } from "@/providers/activity";
 import { ActionSheet } from "@/components/action-sheet";
 import { Avatar, CountBadge, EmptyState, IconButton, Loading } from "@/components/ui";
 import { colors } from "@/theme";
 
 // Works with both the current and the upgraded database (favourites / channels arrive with the chat-workspace migration).
-type Row = RpcRow<"list_my_conversations">;
 type Filter = "all" | "unread" | "chats" | "channels";
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "All" },
@@ -26,53 +26,55 @@ const FILTERS: { id: Filter; label: string }[] = [
 
 export default function ChatList() {
   const { userId } = useSession();
-  const { messageTick, refresh: refreshBadges } = useActivity();
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { chats, listError } = useLists();
+  const { reload } = useActivityActions();
+  /** What the server found for a search (it also looks in names the list doesn't show). */
+  const [found, setFound] = useState<{ query: string; rows: Row[] } | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [menuFor, setMenuFor] = useState<Row | null>(null);
 
-  const load = useCallback(async () => {
-    const { data, error: e } = await supabase.rpc("list_my_conversations", { p_search: search.trim() || null, p_limit: 300 });
-    if (e) {
-      setError(friendlyError(e, "Couldn't load chats."));
-      return;
-    }
-    setError(null);
-    setRows(data ?? []);
-  }, [search]);
-
+  const query = search.trim();
   useEffect(() => {
-    const t = setTimeout(() => void load(), search ? 250 : 0);
-    return () => clearTimeout(t);
-  }, [load, search, messageTick]);
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
+    if (!query) return;
+    let live = true;
+    const t = setTimeout(async () => {
+      const { data } = await supabase.rpc("list_my_conversations", { p_search: query, p_limit: 300 });
+      if (live && data) setFound({ query, rows: data });
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [query, chats]);
 
-  const people = usePeopleById((rows ?? []).flatMap((r) => [r.other_user_id, r.last_sender_id]));
+  const rows = useMemo(() => {
+    if (!query || !chats) return chats;
+    if (found?.query === query) return found.rows;
+    // Until the server answers: what matches in the list already here.
+    const q = query.toLowerCase();
+    return chats.filter((r) => r.title.toLowerCase().includes(q) || r.team_name?.toLowerCase().includes(q));
+  }, [chats, found, query]);
+
+  const people = usePeopleById(useMemo(() => (rows ?? []).flatMap((r) => [r.other_user_id, r.last_sender_id]), [rows]));
 
   const visible = useMemo(() => {
     let list = rows ?? [];
     if (filter === "unread") list = list.filter((r) => r.unread_count > 0);
     if (filter === "chats") list = list.filter((r) => r.kind !== "channel");
     if (filter === "channels") list = list.filter((r) => r.kind === "channel");
-    if (filter === "all" && !search.trim()) {
+    if (filter === "all" && !query) {
       list = list.filter((r) => r.kind !== "channel" || r.unread_count > 0 || r.is_pinned || r.is_favorite || r.last_message_preview);
     }
     // Favourites first, then pinned, then most recent (the server already orders pinned/recent).
     return [...list].sort((a, b) => Number(!!b.is_favorite) - Number(!!a.is_favorite));
-  }, [filter, rows, search]);
+  }, [filter, query, rows]);
 
   async function setPref(row: Row, patch: { p_is_pinned?: boolean; p_is_muted?: boolean; p_is_favorite?: boolean }) {
     const { error: e } = await supabase.rpc("set_conversation_preferences", { p_conversation_id: row.conversation_id, ...patch });
-    if (e) setError(friendlyError(e));
-    void load();
-    refreshBadges();
+    if (e) Alert.alert("Couldn't save", friendlyError(e));
+    void reload();
   }
 
   // The newer options need the chat-options database update; say so plainly if it's missing.
@@ -84,8 +86,7 @@ export default function ChatList() {
         : friendlyError(e),
     );
   const done = () => {
-    void load();
-    refreshBadges();
+    void reload();
   };
 
   async function markUnread(row: Row) {
@@ -117,6 +118,7 @@ export default function ChatList() {
           onPress: async () => {
             const { error: e } = await supabase.rpc("delete_conversation_for_me", { p_conversation_id: row.conversation_id });
             if (e) return optionError("Couldn't delete the chat", e);
+            forgetConversation(row.conversation_id);
             done();
           },
         },
@@ -167,8 +169,8 @@ export default function ChatList() {
           ))}
         </View>
       </View>
-      {error && rows === null ? (
-        <EmptyState title="Couldn't load chats" description={error} />
+      {listError && rows === null ? (
+        <EmptyState title="Couldn't load chats" description={listError} />
       ) : rows === null ? (
         <Loading />
       ) : (
@@ -182,7 +184,7 @@ export default function ChatList() {
               colors={[colors.brand600]}
               onRefresh={async () => {
                 setRefreshing(true);
-                await load();
+                await reload();
                 setRefreshing(false);
               }}
             />
@@ -194,8 +196,19 @@ export default function ChatList() {
               description={!search && filter === "all" ? "Tap the new-chat button to message a colleague or a group." : undefined}
             />
           }
-          renderItem={({ item }) => <ChatRow row={item} me={userId} people={people} onLongPress={() => setMenuFor(item)} />}
-          ItemSeparatorComponent={() => <View style={st.sep} />}
+          renderItem={({ item }) => (
+            <ChatRow
+              row={item}
+              me={userId}
+              other={item.other_user_id ? people.get(item.other_user_id) : undefined}
+              senderName={item.last_sender_id ? people.get(item.last_sender_id)?.display_name : undefined}
+              onLongPress={setMenuFor}
+            />
+          )}
+          ItemSeparatorComponent={Separator}
+          initialNumToRender={12}
+          windowSize={11}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={visible.length === 0 ? { flexGrow: 1 } : undefined}
         />
       )}
@@ -230,10 +243,7 @@ export default function ChatList() {
                       label: "Mark as read",
                       icon: <CheckCheck size={20} color={colors.ink600} />,
                       onPress: () =>
-                        void supabase.rpc("mark_conversation_read", { p_conversation_id: menuFor.conversation_id }).then(() => {
-                          void load();
-                          refreshBadges();
-                        }),
+                        void supabase.rpc("mark_conversation_read", { p_conversation_id: menuFor.conversation_id }).then(done),
                     }
                   : { label: "Mark as unread", icon: <MailWarning size={20} color={colors.ink600} />, onPress: () => void markUnread(menuFor) },
                 { label: "Copy link to chat", icon: <Link2 size={20} color={colors.ink600} />, onPress: () => copyLink(menuFor) },
@@ -251,9 +261,11 @@ export default function ChatList() {
   );
 }
 
-function ChatRow({ row, me, people, onLongPress }: { row: Row; me: string; people: ReturnType<typeof usePeopleById>; onLongPress: () => void }) {
-  const other = row.other_user_id ? people.get(row.other_user_id) : undefined;
-  const sender = row.last_sender_id ? (row.last_sender_id === me ? "You" : people.get(row.last_sender_id)?.display_name?.split(" ")[0]) : undefined;
+const Separator = () => <View style={st.sep} />;
+
+/** One chat; redrawn only when something shown in it changes. */
+const ChatRow = memo(function ChatRow({ row, me, other, senderName, onLongPress }: { row: Row; me: string; other: Person | undefined; senderName: string | undefined; onLongPress: (row: Row) => void }) {
+  const sender = row.last_sender_id ? (row.last_sender_id === me ? "You" : senderName?.split(" ")[0]) : undefined;
   const preview =
     row.last_message_preview === null
       ? row.kind === "channel"
@@ -271,8 +283,8 @@ function ChatRow({ row, me, people, onLongPress }: { row: Row; me: string; peopl
     <Pressable
       accessibilityRole="button"
       accessibilityHint="Long-press for options"
-      onPress={() => router.push({ pathname: "/chat/[id]", params: { id: row.conversation_id } })}
-      onLongPress={onLongPress}
+      onPress={() => openChat(row.conversation_id)}
+      onLongPress={() => onLongPress(row)}
       style={({ pressed }) => [st.row, pressed && { backgroundColor: colors.canvas }]}
     >
       {row.kind === "direct" ? (
@@ -307,7 +319,7 @@ function ChatRow({ row, me, people, onLongPress }: { row: Row; me: string; peopl
       </View>
     </Pressable>
   );
-}
+});
 
 const st = StyleSheet.create({
   markedDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.brand600 },

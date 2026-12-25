@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronDown, ClipboardList, ClipboardPaste, Info, Plus, TriangleAlert, X } from "lucide-react-native";
 import { config } from "@/lib/config";
 import { fillFromReport, parseReport, type FillResult, type ParsedReport } from "@/lib/report-paste";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { supabase } from "@/lib/supabase";
 import { Button, IconButton } from "@/components/ui";
 import { colors } from "@/theme";
@@ -28,16 +29,20 @@ import {
 
 export type { ChannelForm } from "./app-forms-logic";
 
+const NO_FORMS: ChannelForm[] = [];
+const NO_ENTRIES: FormEntryRef[] = [];
+
 /** The forms a channel offers (e.g. "Daily generation" from Diwakar Suite). Empty outside channels. */
 export function useChannelForms(conversationId: string, isChannel: boolean) {
-  const [forms, setForms] = useState<ChannelForm[]>([]);
+  const [forms, setForms] = useCachedState<ChannelForm[]>(`conv-forms:${conversationId}`, NO_FORMS);
   const reload = useCallback(async () => {
     if (!isChannel) return;
     const { data, error } = await supabase.rpc("list_app_forms", { p_conversation_id: conversationId });
     // Before the forms database update is applied the function doesn't exist: no forms.
-    if (error) return setForms([]);
-    setForms((data ?? []).map((f) => ({ id: f.id, name: f.name, description: f.description })));
-  }, [conversationId, isChannel]);
+    if (error) return;
+    const list = (data ?? []).map((f) => ({ id: f.id, name: f.name, description: f.description }));
+    setForms((prev) => reuseRows(prev, list, (f) => f.id));
+  }, [conversationId, isChannel, setForms]);
   useEffect(() => {
     const t = setTimeout(() => void reload(), 0);
     return () => clearTimeout(t);
@@ -49,18 +54,21 @@ export function useChannelForms(conversationId: string, isChannel: boolean) {
 export type FormEntryRef = { messageId: string; formId: string; editCount: number };
 
 /** The editable form entries in a channel, by post. Reloads when refreshKey changes (e.g. cards arrive). */
-export function useFormEntries(conversationId: string, isChannel: boolean, refreshKey: unknown) {
-  const [entries, setEntries] = useState<Map<string, FormEntryRef>>(new Map());
+export function useFormEntries(conversationId: string, isChannel: boolean, refreshKey: number) {
+  const [rows, setRows] = useCachedState<FormEntryRef[]>(`conv-form-entries:${conversationId}`, NO_ENTRIES);
   const reload = useCallback(async () => {
     if (!isChannel) return;
     const { data, error } = await supabase.rpc("list_app_form_entries", { p_conversation_id: conversationId });
-    if (error) return setEntries(new Map());
-    setEntries(new Map((data ?? []).map((e) => [e.message_id, { messageId: e.message_id, formId: e.form_id, editCount: e.edit_count }])));
-  }, [conversationId, isChannel]);
+    if (error) return;
+    const list = (data ?? []).map((e) => ({ messageId: e.message_id, formId: e.form_id, editCount: e.edit_count }));
+    setRows((prev) => reuseRows(prev, list, (e) => e.messageId));
+  }, [conversationId, isChannel, setRows]);
   useEffect(() => {
+    if (!refreshKey) return; // the cards are still loading
     const t = setTimeout(() => void reload(), 0);
     return () => clearTimeout(t);
   }, [reload, refreshKey]);
+  const entries = useMemo(() => new Map(rows.map((e) => [e.messageId, e])), [rows]);
   return { entries, reload };
 }
 

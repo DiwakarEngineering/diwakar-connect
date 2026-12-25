@@ -5,16 +5,20 @@ import * as WebBrowser from "expo-web-browser";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { Download, FileText, Pause, Play } from "lucide-react-native";
 import { fileSize } from "@/lib/format";
-import { signedUrl, useSignedUrl } from "@/lib/storage";
+import { imageSource, signedUrl, useSignedUrl } from "@/lib/storage";
 import { colors } from "@/theme";
 import type { Attachment } from "./use-conversation";
 
 function ImageAttachment({ a }: { a: Attachment }) {
   const url = useSignedUrl("attachments", a.object_path, 300);
   return (
-    <Pressable accessibilityRole="imagebutton" accessibilityLabel={`Open image ${a.file_name}`} onPress={() => url && void WebBrowser.openBrowserAsync(url)}>
+    <Pressable accessibilityRole="imagebutton" accessibilityLabel={`Open image ${a.file_name}`} onPress={async () => {
+        // Asked for again: the address of a picture that has been on screen for a while has expired.
+        const fresh = await signedUrl("attachments", a.object_path, 300);
+        if (fresh) void WebBrowser.openBrowserAsync(fresh);
+      }}>
       {url ? (
-        <Image source={{ uri: url }} style={st.image} contentFit="cover" transition={150} />
+        <Image source={imageSource("attachments", a.object_path, url)} style={st.image} contentFit="cover" transition={150} />
       ) : (
         <View style={[st.image, { alignItems: "center", justifyContent: "center", backgroundColor: colors.ink100 }]}>
           <ActivityIndicator color={colors.brand600} />

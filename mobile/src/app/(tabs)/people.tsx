@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { MessageSquare, Search } from "lucide-react-native";
 import type { RpcRow } from "@/lib/database.types";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { openDirectChat } from "@/lib/open-chat";
 import { useSession } from "@/providers/session";
@@ -15,18 +16,35 @@ type Entry = RpcRow<"search_directory">;
 export default function People() {
   const { userId } = useSession();
   const [query, setQuery] = useState("");
-  const [rows, setRows] = useState<Entry[] | null>(null);
+  const [everyone, setEveryone] = useCachedState<Entry[] | null>("directory", null);
+  const [found, setFound] = useState<{ query: string; rows: Entry[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const q = query.trim();
   useEffect(() => {
+    let live = true;
     const t = setTimeout(async () => {
-      const { data, error: e } = await supabase.rpc("search_directory", { p_query: query.trim() || null, p_limit: 100 });
+      const { data, error: e } = await supabase.rpc("search_directory", { p_query: q || null, p_limit: 100 });
+      if (!live) return;
       if (e) return setError(friendlyError(e, "Couldn't load the directory."));
       setError(null);
-      setRows((data ?? []).filter((p) => p.employment_status === "active"));
-    }, query ? 220 : 0);
-    return () => clearTimeout(t);
-  }, [query]);
+      const active = (data ?? []).filter((p) => p.employment_status === "active");
+      if (q) setFound({ query: q, rows: active });
+      else setEveryone((prev) => reuseRows(prev, active, (p) => p.id));
+    }, q ? 200 : 0);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [q, setEveryone]);
+
+  const rows = useMemo(() => {
+    if (!q) return everyone;
+    if (found?.query === q) return found.rows;
+    // Until the server answers: who matches in the list already here.
+    const text = q.toLowerCase();
+    return everyone?.filter((p) => [p.display_name, p.title, p.department_name].some((v) => v?.toLowerCase().includes(text))) ?? null;
+  }, [everyone, found, q]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.white }}>
@@ -55,7 +73,8 @@ export default function People() {
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={<EmptyState title="No one matches" />}
           contentContainerStyle={rows.length === 0 ? { flexGrow: 1 } : undefined}
-          ItemSeparatorComponent={() => <View style={st.sep} />}
+          ItemSeparatorComponent={Separator}
+          initialNumToRender={12}
           renderItem={({ item }) => <PersonRow p={item} me={userId} />}
         />
       )}
@@ -63,7 +82,9 @@ export default function People() {
   );
 }
 
-function PersonRow({ p, me }: { p: Entry; me: string }) {
+const Separator = () => <View style={st.sep} />;
+
+const PersonRow = memo(function PersonRow({ p, me }: { p: Entry; me: string }) {
   const presence = usePresenceState(p.id, p.availability);
   return (
     <Pressable
@@ -88,7 +109,7 @@ function PersonRow({ p, me }: { p: Entry; me: string }) {
       <MessageSquare size={20} color={colors.brand600} />
     </Pressable>
   );
-}
+});
 
 const st = StyleSheet.create({
   top: { paddingHorizontal: 16, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
