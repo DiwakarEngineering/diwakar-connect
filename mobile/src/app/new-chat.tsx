@@ -5,6 +5,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { Check, X } from "lucide-react-native";
 import type { RpcRow } from "@/lib/database.types";
+import { prepareConversation } from "@/chat/conversation-cache";
+import { knownDirectChat } from "@/lib/open-chat";
+import { readCache } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
 import { Avatar, Button, EmptyState } from "@/components/ui";
@@ -20,7 +23,9 @@ type Person = RpcRow<"search_directory">;
 export default function NewChat() {
   const { userId, profile } = useSession();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Person[]>([]);
+  // The directory the People tab loaded, until this search answers.
+  const [everyone] = useState(() => (readCache<Person[]>("directory") ?? []).filter((p) => p.id !== userId));
+  const [found, setFound] = useState<{ query: string; rows: Person[] } | null>(null);
   const [picked, setPicked] = useState<Person[]>([]);
   const [groupName, setGroupName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -28,27 +33,47 @@ export default function NewChat() {
   // Keep the "Start chat" button above the keyboard on Android (edge to edge).
   const keyboard = useKeyboardInset(insets.bottom);
 
+  const q = query.trim();
   useEffect(() => {
+    let live = true;
     const t = setTimeout(async () => {
-      const { data } = await supabase.rpc("search_directory", { p_query: query.trim() || null, p_limit: 40 });
-      setResults((data ?? []).filter((p) => p.employment_status === "active" && p.id !== userId));
-    }, query ? 200 : 0);
-    return () => clearTimeout(t);
-  }, [query, userId]);
+      const { data } = await supabase.rpc("search_directory", { p_query: q || null, p_limit: 40 });
+      if (live && data) setFound({ query: q, rows: data.filter((p) => p.employment_status === "active" && p.id !== userId) });
+    }, q ? 200 : 0);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [q, userId]);
+  const results = useMemo(() => {
+    if (found?.query === q) return found.rows;
+    const text = q.toLowerCase();
+    return everyone.filter((p) => !q || p.display_name.toLowerCase().includes(text));
+  }, [everyone, found, q]);
+
+  /** Replaces this screen with the chat, which starts loading right away. */
+  function go(id: string) {
+    prepareConversation(id);
+    router.replace({ pathname: "/chat/[id]", params: { id } });
+  }
 
   const pickedIds = useMemo(() => new Set(picked.map((p) => p.id)), [picked]);
   const toggle = (p: Person) => setPicked((list) => (list.some((x) => x.id === p.id) ? list.filter((x) => x.id !== p.id) : [...list, p].slice(0, 99)));
 
   async function messageYourself() {
+    const known = knownDirectChat(userId);
+    if (known) return go(known);
     setBusy(true);
     const r = await supabase.rpc("get_or_create_direct_conversation", { p_other_user: userId });
     setBusy(false);
     if (!r.data) return Alert.alert("Couldn't open your notes chat", friendlyError(r.error));
-    router.replace({ pathname: "/chat/[id]", params: { id: r.data } });
+    go(r.data);
   }
 
   async function start() {
     if (!picked.length) return;
+    const known = picked.length === 1 ? knownDirectChat(picked[0]!.id) : null;
+    if (known) return go(known);
     setBusy(true);
     let id: string | null = null;
     let error: { message?: string } | null = null;
@@ -70,7 +95,7 @@ export default function NewChat() {
       Alert.alert("Couldn't start the chat", friendlyError(error));
       return;
     }
-    router.replace({ pathname: "/chat/[id]", params: { id } });
+    go(id);
   }
 
   return (

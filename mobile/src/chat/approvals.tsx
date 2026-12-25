@@ -6,6 +6,7 @@ import * as ImagePicker from "expo-image-picker";
 import { Check, CircleCheck, CircleX, FileText, IndianRupee, Paperclip, RotateCcw, Undo2, X } from "lucide-react-native";
 import type { Tables } from "@/lib/database.types";
 import { fullDateTime } from "@/lib/format";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import type { Person } from "@/providers/people";
 import { Avatar, Button, IconButton } from "@/components/ui";
@@ -49,9 +50,11 @@ function summaryText(kind: ApprovalKind, title: string, amount: number | null, n
   return `${what}: ${title}${amount !== null ? ` · ${inr.format(amount)}` : ""}`;
 }
 
+const NO_APPROVALS: Approval[] = [];
+
 /** The approval requests of one conversation, live (cards in the chat). */
 export function useConversationApprovals(conversationId: string) {
-  const [items, setItems] = useState<Approval[]>([]);
+  const [items, setItems] = useCachedState<Approval[]>(`conv-approvals:${conversationId}`, NO_APPROVALS);
   const [available, setAvailable] = useState(true);
 
   const load = useCallback(async () => {
@@ -64,9 +67,10 @@ export function useConversationApprovals(conversationId: string) {
     const { data: approvers } = ids.length ? await supabase.from("approval_approvers").select("*").in("request_id", ids) : { data: [] as ApprovalApprover[] };
     const byReq = new Map<string, ApprovalApprover[]>();
     for (const a of approvers ?? []) byReq.set(a.request_id, [...(byReq.get(a.request_id) ?? []), a]);
-    setItems((data ?? []).map((r) => ({ ...r, approvers: byReq.get(r.id) ?? [] })));
+    const requests = (data ?? []).map((r) => ({ ...r, approvers: byReq.get(r.id) ?? [] }));
+    setItems((prev) => reuseRows(prev, requests, (r) => r.id));
     setAvailable(true);
-  }, [conversationId]);
+  }, [conversationId, setItems]);
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);

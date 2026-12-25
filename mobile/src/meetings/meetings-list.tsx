@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { CalendarDays, CalendarPlus, ChevronDown, Hash, Plus, Users, Video, Zap } from "lucide-react-native";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
 import { usePeopleById } from "@/providers/people";
@@ -24,9 +25,9 @@ function dayTitle(d: Date) {
 /** My meetings for the next two weeks (and any still live), grouped by day, with Meet now / Schedule / Join with ID. */
 export function MeetingsList() {
   const { userId, profile } = useSession();
-  const [rows, setRows] = useState<MeetingRow[] | null>(null);
+  const [rows, setRows] = useCachedState<MeetingRow[] | null>("meetings", null);
   const [error, setError] = useState<string | null>(null);
-  const [canSchedule, setCanSchedule] = useState(false);
+  const [canSchedule, setCanSchedule] = useCachedState("can-schedule", false);
   const [refreshing, setRefreshing] = useState(false);
   const [starting, setStarting] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
@@ -40,16 +41,17 @@ export function MeetingsList() {
       p_to: new Date(from.getTime() + 15 * DAY).toISOString(),
     });
     if (e) return setError(friendlyError(e, "Couldn't load your meetings."));
-    setRows((data ?? []).filter((m) => !m.cancelled_at || new Date(m.ends_at).getTime() > Date.now()));
+    const list = (data ?? []).filter((m) => !m.cancelled_at || new Date(m.ends_at).getTime() > Date.now());
+    setRows((prev) => reuseRows(prev, list, (m) => m.meeting_id));
     setError(null);
     setNow(Date.now());
-  }, []);
+  }, [setRows]);
 
   useFocusEffect(
     useCallback(() => {
       void load();
       void supabase.rpc("can_schedule_meetings").then(({ data }) => setCanSchedule(!!data));
-    }, [load]),
+    }, [load, setCanSchedule]),
   );
 
   // Live updates: invitations, changes, cancellations, calls starting; and the Join window opening.

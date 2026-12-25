@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { router } from "expo-router";
 import { CircleCheck, FileText, IndianRupee } from "lucide-react-native";
 import type { RpcRow } from "@/lib/database.types";
 import { fullDateTime, relativeTime } from "@/lib/format";
+import { openChat } from "@/lib/open-chat";
+import { readCache, reuseRows, writeCache } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
 import { usePeopleById } from "@/providers/people";
@@ -13,6 +14,7 @@ import { colors } from "@/theme";
 
 type Row = RpcRow<"list_my_approvals">;
 type Scope = "waiting" | "sent" | "bills" | "all";
+const savedKey = (scope: Scope) => `approvals:${scope}`;
 const TABS: { id: Scope; label: string }[] = [
   { id: "waiting", label: "Waiting for me" },
   { id: "sent", label: "Sent by me" },
@@ -24,10 +26,11 @@ const TABS: { id: Scope; label: string }[] = [
 export default function ApprovalsScreen() {
   const { userId } = useSession();
   const [scope, setScope] = useState<Scope>("waiting");
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [rows, setRows] = useState<Row[] | null>(() => readCache<Row[]>(savedKey("waiting")) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
+  const shownScope = useRef(scope);
   const load = useCallback(async () => {
     const { data, error: e } = await supabase.rpc("list_my_approvals", { p_scope: scope, p_limit: 300 });
     if (e) {
@@ -38,8 +41,12 @@ export default function ApprovalsScreen() {
       );
       return;
     }
+    const list = reuseRows(readCache<Row[]>(savedKey(scope)), data ?? [], (r) => r.id);
+    writeCache(savedKey(scope), list);
+    // Another tab was picked while this one was loading.
+    if (shownScope.current !== scope) return;
     setError(null);
-    setRows(data ?? []);
+    setRows(list);
   }, [scope]);
 
   useEffect(() => {
@@ -68,7 +75,8 @@ export default function ApprovalsScreen() {
               accessibilityRole="tab"
               accessibilityState={{ selected: scope === t.id }}
               onPress={() => {
-                setRows(null);
+                shownScope.current = t.id;
+                setRows(readCache<Row[]>(savedKey(t.id)) ?? null);
                 setScope(t.id);
               }}
               style={[st.tab, scope === t.id && st.tabOn]}
@@ -112,7 +120,7 @@ export default function ApprovalsScreen() {
             const sum = total(r);
             const waitingForMe = r.status === "pending" && r.my_decision === "pending";
             return (
-              <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: "/chat/[id]", params: { id: r.conversation_id } })} style={({ pressed }) => [st.row, pressed && { backgroundColor: colors.canvas }]}>
+              <Pressable accessibilityRole="button" onPress={() => openChat(r.conversation_id)} style={({ pressed }) => [st.row, pressed && { backgroundColor: colors.canvas }]}>
                 <View style={[st.icon, { backgroundColor: meta.icon }]}>
                   <Icon size={17} color={colors.white} />
                 </View>

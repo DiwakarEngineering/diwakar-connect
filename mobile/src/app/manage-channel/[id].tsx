@@ -3,8 +3,10 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { Archive, ArchiveRestore, Hash, Lock, Trash2, UserMinus, UserPlus } from "lucide-react-native";
 import type { Tables } from "@/lib/database.types";
+import { readCache } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
+import type { ChannelRow } from "@/providers/activity";
 import { usePeopleById } from "@/providers/people";
 import { Avatar, Button, EmptyState, Field, Loading } from "@/components/ui";
 import { colors } from "@/theme";
@@ -26,14 +28,19 @@ export default function ManageChannel() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    const about = (teamId: string) =>
+      Promise.all([
+        supabase.from("teams").select("name").eq("id", teamId).maybeSingle(),
+        supabase.from("team_members").select("user_id").eq("team_id", teamId),
+        supabase.from("channel_members").select("user_id").eq("channel_id", id),
+        supabase.rpc("can_manage_team", { p_team: teamId }),
+      ]);
+    // Usually the team is known from my channel list: ask for everything together.
+    const known = readCache<ChannelRow[] | null>("channels")?.find((c) => c.channel_id === id)?.team_id;
+    const early = known ? about(known) : null;
     const { data: ch, error: e } = await supabase.from("channels").select("*").eq("id", id).maybeSingle();
     if (e || !ch) return setError(e ? friendlyError(e) : "This channel no longer exists or you can't see it.");
-    const [team, tm, cm, manage] = await Promise.all([
-      supabase.from("teams").select("name").eq("id", ch.team_id).maybeSingle(),
-      supabase.from("team_members").select("user_id").eq("team_id", ch.team_id),
-      supabase.from("channel_members").select("user_id").eq("channel_id", ch.id),
-      supabase.rpc("can_manage_team", { p_team: ch.team_id }),
-    ]);
+    const [team, tm, cm, manage] = await (early && known === ch.team_id ? early : about(ch.team_id));
     setChannel(ch);
     setForm({ name: ch.name, description: ch.description ?? "", visibility: ch.visibility });
     setTeamName(team.data?.name ?? "");

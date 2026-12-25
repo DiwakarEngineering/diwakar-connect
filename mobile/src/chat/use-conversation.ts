@@ -3,30 +3,16 @@ import { AppState } from "react-native";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { File as FsFile } from "expo-file-system";
 import type { Tables } from "@/lib/database.types";
+import { readCache, reuseRows, writeCache } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { newId, safeFileName } from "@/lib/storage";
+import { PAGE, liveMessages, loadLatestPage, loadOverview, messagesKey, metaKey, prepareConversation, selectMessages, supportsUpgrade, type MessageRow, type Overview } from "./conversation-cache";
 
-export type Message = Omit<Tables<"messages">, "search"> & { pending?: boolean; failed?: boolean };
+export type Message = MessageRow & { pending?: boolean; failed?: boolean };
 export type Reaction = Tables<"message_reactions">;
 export type Attachment = Tables<"attachments">;
 export type LocalFile = { uri: string; name: string; mimeType: string; size: number };
 export type SendInput = { body: string; mentions: string[]; replyToId: string | null; files: LocalFile[]; sticker?: string | null };
-
-const BASE = "id, conversation_id, sender_id, kind, body, reply_to_id, mentions, created_at, edited_at, deleted_at, deleted_by";
-const UPGRADED = `${BASE}, pinned_at, pinned_by, forwarded_from_id, sticker`;
-const PAGE = 40;
-// Set once we know whether the chat-workspace migration is applied.
-let columns: string | null = null;
-
-async function selectMessages<T>(build: (cols: string) => PromiseLike<{ data: T | null; error: { code?: string; message: string } | null }>) {
-  const first = await build(columns ?? UPGRADED);
-  if (first.error?.code === "42703" && columns !== BASE) {
-    columns = BASE;
-    return build(BASE);
-  }
-  if (!first.error && !columns) columns = UPGRADED;
-  return first;
-}
 
 export type Meta = {
   id: string;
@@ -35,60 +21,70 @@ export type Meta = {
   otherUserId: string | null;
   memberIds: string[];
   canPost: boolean;
+  /** Channels: I own the team or I'm an administrator, so I can delete posts made by other apps. */
+  canManage: boolean;
   clearedAt: string | null;
   channelName: string | null;
   channelId: string | null;
   teamName: string | null;
 };
 
-/** What get_conversation_overview returns (the parts the app uses). */
-type Overview = {
-  conversation: Tables<"conversations">;
-  can_post: boolean | null;
-  user_state: { cleared_at: string | null } | null;
-  channel: { name: string } | null;
-  team: { name: string } | null;
-  members: { user_id: string; left_at: string | null }[];
-};
+/** The header data out of the overview answer. */
+export function metaFrom(o: Overview, me: string): Meta {
+  const memberIds = o.members.filter((x) => !x.left_at).map((x) => x.user_id);
+  const conv = o.conversation;
+  return {
+    id: conv.id,
+    kind: conv.kind,
+    title: conv.title ?? "",
+    otherUserId: conv.kind === "direct" ? (memberIds.find((id) => id !== me) ?? me) : null,
+    memberIds,
+    canPost: !!o.can_post,
+    canManage: !!o.can_manage_team,
+    clearedAt: o.user_state?.cleared_at ?? null,
+    channelName: o.channel?.name ?? null,
+    channelId: conv.kind === "channel" ? (conv.channel_id ?? null) : null,
+    teamName: o.team?.name ?? null,
+  };
+}
 
 /** Conversation header data: kind, members, posting rights (the database is authoritative). */
 export function useMeta(conversationId: string, me: string) {
-  const [meta, setMeta] = useState<Meta | null>(null);
+  const [meta, setMetaState] = useState<Meta | null>(() => readCache<Meta>(metaKey(conversationId)) ?? null);
   const [error, setError] = useState<string | null>(null);
+  const setMeta = useCallback((next: Meta) => {
+    // Unchanged since last time: nothing to redraw.
+    setMetaState((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    writeCache(metaKey(next.id), next);
+  }, []);
   const load = useCallback(async () => {
+    // The messages are asked for at the same time (useMessages picks them up).
+    prepareConversation(conversationId);
     // One request (needs the 20261218000100_speed migration); the step-by-step
     // queries below are kept for a database that doesn't have it yet.
-    const overview = await supabase.rpc("get_conversation_overview", { p_conversation: conversationId });
+    const overview = await loadOverview(conversationId);
     if (!overview.error) {
-      const o = overview.data as Overview | null;
+      const o = overview.data;
       if (!o || (o.conversation.kind === "channel" && !o.channel)) {
         return setError("This conversation isn't available. It may have been removed, or you're not a member.");
       }
-      const memberIds = o.members.filter((x) => !x.left_at).map((x) => x.user_id);
-      const conv = o.conversation;
       setError(null);
-      setMeta({
-        id: conv.id,
-        kind: conv.kind,
-        title: conv.title ?? "",
-        otherUserId: conv.kind === "direct" ? (memberIds.find((id) => id !== me) ?? me) : null,
-        memberIds,
-        canPost: !!o.can_post,
-        clearedAt: o.user_state?.cleared_at ?? null,
-        channelName: o.channel?.name ?? null,
-        channelId: conv.kind === "channel" ? (conv.channel_id ?? null) : null,
-        teamName: o.team?.name ?? null,
-      });
+      setMeta(metaFrom(o, me));
       return;
     }
-    if (overview.error.code !== "PGRST202" && overview.error.code !== "42883") return setError(friendlyError(overview.error));
+    if (overview.error.code !== "PGRST202" && overview.error.code !== "42883") {
+      // Already on screen (e.g. no connection just now): keep showing it.
+      if (readCache(metaKey(conversationId))) return;
+      return setError(friendlyError(overview.error));
+    }
 
     const { data: c, error: e } = await supabase.from("conversations").select("*").eq("id", conversationId).maybeSingle();
     if (e) return setError(friendlyError(e));
     if (!c) return setError("This conversation isn't available. It may have been removed, or you're not a member.");
-    const [{ data: canPost }, { data: st }] = await Promise.all([
+    const [{ data: canPost }, { data: st }, { data: canManage }] = await Promise.all([
       supabase.rpc("can_post_to_conversation", { p_conversation: conversationId }),
       supabase.from("conversation_user_state").select("cleared_at").eq("conversation_id", conversationId).eq("user_id", me).maybeSingle(),
+      c.kind === "channel" ? supabase.rpc("can_manage_webhooks", { p_conversation_id: conversationId }) : Promise.resolve({ data: false }),
     ]);
     let memberIds: string[] = [];
     let channelName: string | null = null;
@@ -118,12 +114,13 @@ export function useMeta(conversationId: string, me: string) {
       otherUserId: c.kind === "direct" ? (memberIds.find((id) => id !== me) ?? me) : null,
       memberIds,
       canPost: !!canPost,
+      canManage: !!canManage,
       clearedAt: (st as { cleared_at?: string | null } | null)?.cleared_at ?? null,
       channelName,
       channelId: c.kind === "channel" ? (c.channel_id ?? null) : null,
       teamName,
     });
-  }, [conversationId, me]);
+  }, [conversationId, me, setMeta]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch: state is set when the request resolves
     void load();
@@ -131,20 +128,70 @@ export function useMeta(conversationId: string, me: string) {
   return { meta, error, reload: load };
 }
 
+export type Remembered = {
+  messages: Map<string, Message>;
+  reactions: Map<string, Reaction[]>;
+  attachments: Map<string, Attachment[]>;
+  hasMore: boolean;
+  after: string;
+};
+
+const newestFirst = (a: Message, b: Message) => (a.created_at === b.created_at ? b.id.localeCompare(a.id) : b.created_at.localeCompare(a.created_at));
+
+/** The newest messages last shown for the conversation, to open it at once. */
+function recall(conversationId: string, after: string): Remembered | null {
+  const r = readCache<Remembered>(messagesKey(conversationId));
+  // The chat was deleted since: what's remembered no longer applies.
+  if (!r || r.after !== after) return null;
+  const sent = Array.from(r.messages.values()).filter((m) => !m.pending && !m.failed).sort(newestFirst);
+  const page = sent.slice(0, PAGE);
+  return { ...r, messages: new Map(page.map((m) => [m.id, m])), hasMore: r.hasMore || page.length < sent.length };
+}
+
+/** The message as it is now, or the same object when nothing changed (so its bubble isn't redrawn). */
+function merged(before: Message | undefined, m: Message): Message {
+  const next: Message = { ...before, ...m, pending: false, failed: false };
+  return before && !before.pending && !before.failed && reuseRows([before], [next], (x) => x.id)[0] === before ? before : next;
+}
+
+/** Replaces the lists of these messages, keeping the ones that didn't change. */
+function withLists<T extends { message_id: string }>(map: Map<string, T[]>, ids: string[], rows: T[], id: (row: T) => string) {
+  const fresh = new Map<string, T[]>(ids.map((x) => [x, []]));
+  for (const row of rows) fresh.get(row.message_id)?.push(row);
+  let next = map;
+  for (const [key, list] of fresh) {
+    const before = map.get(key);
+    const kept = reuseRows(before, list, id);
+    if (kept === before) continue;
+    if (next === map) next = new Map(map);
+    next.set(key, kept);
+  }
+  return next;
+}
+
+/** Files uploaded at the same time (each one is held in memory while it goes up). */
+const PARALLEL_UPLOADS = 3;
+
 /** Messages with live updates, optimistic sending, uploads, edits, deletes and reactions. */
 export function useMessages(conversationId: string, me: string, clearedAt: string | null) {
-  const [messages, setMessages] = useState<Map<string, Message>>(new Map());
-  const [reactions, setReactions] = useState<Map<string, Reaction[]>>(new Map());
-  const [attachments, setAttachments] = useState<Map<string, Attachment[]>>(new Map());
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const after = clearedAt ?? "-infinity";
+  const [remembered] = useState(() => recall(conversationId, after));
+  const [messages, setMessages] = useState<Map<string, Message>>(() => remembered?.messages ?? new Map());
+  const [reactions, setReactions] = useState<Map<string, Reaction[]>>(() => remembered?.reactions ?? new Map());
+  const [attachments, setAttachments] = useState<Map<string, Attachment[]>>(() => remembered?.attachments ?? new Map());
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(remembered ? "ready" : "loading");
   const [error, setError] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(remembered?.hasMore ?? false);
   const failed = useRef(new Map<string, SendInput>());
   const ref = useRef(messages);
+  const reactionsRef = useRef(reactions);
   useEffect(() => {
     ref.current = messages;
-  }, [messages]);
-  const after = clearedAt ?? "-infinity";
+    reactionsRef.current = reactions;
+  }, [messages, reactions]);
+  useEffect(() => {
+    if (status === "ready") writeCache(messagesKey(conversationId), { messages, reactions, attachments, hasMore, after } satisfies Remembered);
+  }, [after, attachments, conversationId, hasMore, messages, reactions, status]);
 
   const hydrate = useCallback(async (ids: string[]) => {
     if (!ids.length) return;
@@ -152,55 +199,79 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
       supabase.from("message_reactions").select("*").in("message_id", ids),
       supabase.from("attachments").select("*").in("message_id", ids),
     ]);
-    setReactions((m) => {
-      const next = new Map(m);
-      for (const id of ids) next.set(id, []);
-      for (const x of r.data ?? []) next.get(x.message_id)?.push(x);
-      return next;
-    });
-    setAttachments((m) => {
-      const next = new Map(m);
-      for (const id of ids) next.set(id, []);
-      for (const x of a.data ?? []) next.get(x.message_id)?.push(x);
-      return next;
-    });
+    if (r.data) setReactions((m) => withLists(m, ids, r.data, (x) => `${x.user_id}:${x.emoji}`));
+    if (a.data) setAttachments((m) => withLists(m, ids, a.data, (x) => x.id));
   }, []);
 
   const add = useCallback((list: Message[]) => {
     setMessages((m) => {
-      const next = new Map(m);
-      for (const x of list) next.set(x.id, { ...next.get(x.id), ...x, pending: false, failed: false });
+      let next = m;
+      for (const x of list) {
+        const now = merged(next.get(x.id), x);
+        if (now === next.get(x.id)) continue;
+        if (next === m) next = new Map(m);
+        next.set(x.id, now);
+      }
       return next;
     });
   }, []);
 
+  /** What's on screen was remembered from an earlier visit and hasn't been checked with the server yet. */
+  const unchecked = useRef(!!remembered);
+  const [rememberedIds] = useState(() => new Set(remembered?.messages.keys()));
+  const olderWanted = useRef(false);
+  const loadOlderRef = useRef<() => Promise<void>>(async () => undefined);
+
   const loadLatest = useCallback(async () => {
-    const { data, error: e } = await selectMessages<Message[]>((cols) =>
-      supabase
-        .from("messages")
-        .select(cols)
-        .eq("conversation_id", conversationId)
-        .gt("created_at", after)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(PAGE) as unknown as PromiseLike<{ data: Message[] | null; error: { code?: string; message: string } | null }>,
-    );
+    const { data, error: e } = await loadLatestPage(conversationId);
     if (e) {
+      // Messages already on screen stay there (e.g. a refresh while offline).
+      if (ref.current.size) return;
       setError(friendlyError(e, "Couldn't load messages."));
       setStatus("error");
       return;
     }
-    add(data ?? []);
-    setHasMore((data ?? []).length === PAGE);
+    const visible = (m: Message) => after === "-infinity" || m.created_at > after;
+    const page = data ?? [];
+    const list = page.filter(visible);
+    const full = page.length === PAGE;
+    const ids = new Set(list.map((m) => m.id));
+    const shown = Array.from(ref.current.values()).filter((m) => !m.pending && !m.failed);
+    // Start again from this page (scrolling up then fills in properly) when
+    // - it doesn't reach what's on screen, which would leave a gap in between; or
+    // - what's on screen was remembered: anything this page doesn't confirm may
+    //   have been edited or deleted meanwhile.
+    const first = unchecked.current;
+    unchecked.current = false;
+    const restart = shown.length > 0 && (first || (full && !shown.some((m) => ids.has(m.id))));
+    if (restart) {
+      const newest = list[0]?.created_at ?? "";
+      setMessages((m) => {
+        // Kept: on this page, not sent yet, or newer than the page (arrived or sent while it was loading).
+        const kept = Array.from(m.values()).filter((x) => ids.has(x.id) || x.pending || x.failed || (!rememberedIds.has(x.id) && x.created_at >= newest));
+        return kept.length === m.size ? m : new Map(kept.map((x) => [x.id, x]));
+      });
+    }
+    add(list);
+    // Arrived after the page was requested, before this chat's own live connection was up.
+    const missed = liveMessages(conversationId).filter((m) => visible(m) && !ids.has(m.id) && !ref.current.has(m.id));
+    if (missed.length) add(missed);
+    if (restart || shown.every((m) => ids.has(m.id))) setHasMore(full && list.length === page.length);
     setStatus("ready");
-    await hydrate((data ?? []).map((m) => m.id));
-  }, [add, after, conversationId, hydrate]);
+    setError(null);
+    await hydrate([...ids, ...missed.map((m) => m.id)]);
+    if (olderWanted.current) void loadOlderRef.current();
+  }, [add, after, conversationId, hydrate, rememberedIds]);
 
+  const loadingOlder = useRef(false);
   const loadOlder = useCallback(async () => {
-    const list = Array.from(ref.current.values()).filter((m) => !m.pending).sort((a, b) => a.created_at.localeCompare(b.created_at));
-    const oldest = list[0];
-    if (!oldest || !hasMore) return;
-    const { data } = await selectMessages<Message[]>((cols) =>
+    // Scrolled up before the first refresh finished: do it right after.
+    olderWanted.current = unchecked.current;
+    if (unchecked.current || loadingOlder.current || !hasMore) return;
+    const oldest = Array.from(ref.current.values()).filter((m) => !m.pending).sort(newestFirst).at(-1);
+    if (!oldest) return;
+    loadingOlder.current = true;
+    const { data, error: e } = await selectMessages((cols) =>
       supabase
         .from("messages")
         .select(cols)
@@ -208,12 +279,17 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
         .gt("created_at", after)
         .lt("created_at", oldest.created_at)
         .order("created_at", { ascending: false })
-        .limit(PAGE) as unknown as PromiseLike<{ data: Message[] | null; error: { code?: string; message: string } | null }>,
+        .limit(PAGE),
     );
+    loadingOlder.current = false;
+    if (e) return;
     add(data ?? []);
     setHasMore((data ?? []).length === PAGE);
     await hydrate((data ?? []).map((m) => m.id));
   }, [add, after, conversationId, hasMore, hydrate]);
+  useEffect(() => {
+    loadOlderRef.current = loadOlder;
+  }, [loadOlder]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch: state is set when the request resolves
@@ -233,7 +309,8 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
         setMessages((map) => {
           const prev = map.get(m.id);
           if (!prev) return map;
-          return new Map(map).set(m.id, { ...prev, body: m.body, mentions: m.mentions, edited_at: m.edited_at, deleted_at: m.deleted_at, deleted_by: m.deleted_by, pinned_at: m.pinned_at ?? null, pinned_by: m.pinned_by ?? null });
+          const next = { ...prev, body: m.body, mentions: m.mentions, edited_at: m.edited_at, deleted_at: m.deleted_at, deleted_by: m.deleted_by, pinned_at: m.pinned_at ?? null, pinned_by: m.pinned_by ?? null };
+          return reuseRows([prev], [next], (x) => x.id)[0] === prev ? map : new Map(map).set(m.id, next);
         });
       })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "attachments", filter: `conversation_id=eq.${conversationId}` }, (p) => {
@@ -292,12 +369,23 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
       setMessages((m) => new Map(m).set(id, optimistic));
       const uploaded: { path: string; f: LocalFile }[] = [];
       try {
-        for (const f of input.files) {
+        const upload = async (f: LocalFile) => {
           const path = `${conversationId}/${me}/${newId()}-${safeFileName(f.name)}`;
-          const bytes = await new FsFile(f.uri).arrayBuffer();
-          const { error: e } = await supabase.storage.from("attachments").upload(path, bytes, { contentType: f.mimeType, upsert: false });
-          if (e) throw new Error(`"${f.name}" couldn't be uploaded. ${friendlyError(e, "")}`.trim());
-          uploaded.push({ path, f });
+          try {
+            const bytes = await new FsFile(f.uri).arrayBuffer();
+            const { error: e } = await supabase.storage.from("attachments").upload(path, bytes, { contentType: f.mimeType, upsert: false });
+            return { path, f, e };
+          } catch (e) {
+            return { path, f, e: e as Error };
+          }
+        };
+        // A few at a time; the message goes out when every one is up.
+        for (let i = 0; i < input.files.length; i += PARALLEL_UPLOADS) {
+          const results = await Promise.all(input.files.slice(i, i + PARALLEL_UPLOADS).map(upload));
+          // On a failure the ones that did go up are removed below.
+          for (const { path, f, e } of results) if (!e) uploaded.push({ path, f });
+          const bad = results.find((x) => x.e);
+          if (bad) throw new Error(`"${bad.f.name}" couldn't be uploaded. ${friendlyError(bad.e, "")}`.trim());
         }
         const row: Record<string, unknown> = { id, conversation_id: conversationId, sender_id: me, body: input.body, reply_to_id: input.replyToId, mentions: input.mentions };
         if (input.sticker) row.sticker = input.sticker;
@@ -367,7 +455,7 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
 
   const react = useCallback(
     async (messageId: string, emoji: string) => {
-      const list = reactions.get(messageId) ?? [];
+      const list = reactionsRef.current.get(messageId) ?? [];
       const mine = list.find((r) => r.user_id === me && r.emoji === emoji);
       setReactions((m) =>
         new Map(m).set(messageId, mine ? list.filter((r) => r !== mine) : [...list, { message_id: messageId, user_id: me, emoji, created_at: new Date().toISOString() }]),
@@ -380,7 +468,7 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
         throw new Error(friendlyError(e, "Couldn't update the reaction."));
       }
     },
-    [me, reactions],
+    [me],
   );
 
   const pin = useCallback(async (id: string, pinned: boolean) => {
@@ -391,11 +479,11 @@ export function useMessages(conversationId: string, me: string, clearedAt: strin
 
   /** Newest first (the list is inverted). */
   const ordered = useMemo(
-    () => Array.from(messages.values()).sort((a, b) => (a.created_at === b.created_at ? b.id.localeCompare(a.id) : b.created_at.localeCompare(a.created_at))),
+    () => Array.from(messages.values()).sort(newestFirst),
     [messages],
   );
 
-  return { ordered, messages, reactions, attachments, status, error, hasMore, loadOlder, reload: loadLatest, send, retry, discard, edit, remove, react, pin, supportsUpgrade: () => columns === UPGRADED };
+  return { ordered, messages, reactions, attachments, status, error, hasMore, loadOlder, reload: loadLatest, send, retry, discard, edit, remove, react, pin, supportsUpgrade };
 }
 
 /** Typing indicators: the same private broadcast topic as the website. */
@@ -443,5 +531,6 @@ export function useTyping(conversationId: string, me: string) {
     last.current = 0;
     void channelRef.current?.send({ type: "broadcast", event: "stopped", payload: { userId: me } });
   }, [me]);
-  return { typingIds: Object.keys(typing), notifyTyping, notifyStopped };
+  const typingIds = useMemo(() => Object.keys(typing), [typing]);
+  return { typingIds, notifyTyping, notifyStopped };
 }

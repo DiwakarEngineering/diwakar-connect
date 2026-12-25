@@ -5,6 +5,7 @@ import { BarChart3, Check, Lock, Plus, X } from "lucide-react-native";
 import type { Tables } from "@/lib/database.types";
 import { fullDateTime } from "@/lib/format";
 import { newId } from "@/lib/storage";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import type { Person } from "@/providers/people";
 import { Button, IconButton } from "@/components/ui";
@@ -15,9 +16,11 @@ export type PollView = Tables<"polls"> & { options: PollOption[]; closed: boolea
 
 const missingFn = (e: { message?: string; code?: string } | null | undefined) => /function .* does not exist|could not find the function|PGRST202/i.test(`${e?.message ?? ""} ${e?.code ?? ""}`);
 
+const NO_POLLS: PollView[] = [];
+
 /** The polls of one conversation with live results (shown as cards in the chat). */
 export function useConversationPolls(conversationId: string) {
-  const [items, setItems] = useState<PollView[]>([]);
+  const [items, setItems] = useCachedState<PollView[]>(`conv-polls:${conversationId}`, NO_POLLS);
   const [available, setAvailable] = useState(true);
 
   const load = useCallback(async () => {
@@ -37,17 +40,16 @@ export function useConversationPolls(conversationId: string) {
     }
     const res = new Map(results.map((r) => [r.option_id, r]));
     const now = Date.now();
-    setItems(
-      (polls ?? []).map((p) => ({
-        ...p,
-        closed: !!p.closed_at || (!!p.closes_at && new Date(p.closes_at).getTime() <= now),
-        options: options
-          .filter((o) => o.poll_id === p.id)
-          .map((o) => ({ ...o, votes: res.get(o.id)?.votes ?? 0, mine: res.get(o.id)?.mine ?? false, voterIds: res.get(o.id)?.voter_ids ?? null })),
-      })),
-    );
+    const views = (polls ?? []).map((p) => ({
+      ...p,
+      closed: !!p.closed_at || (!!p.closes_at && new Date(p.closes_at).getTime() <= now),
+      options: options
+        .filter((o) => o.poll_id === p.id)
+        .map((o) => ({ ...o, votes: res.get(o.id)?.votes ?? 0, mine: res.get(o.id)?.mine ?? false, voterIds: res.get(o.id)?.voter_ids ?? null })),
+    }));
+    setItems((prev) => reuseRows(prev, views, (v) => v.id));
     setAvailable(true);
-  }, [conversationId]);
+  }, [conversationId, setItems]);
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);

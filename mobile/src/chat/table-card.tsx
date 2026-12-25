@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { ExternalLink, Table2 } from "lucide-react-native";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { supabase } from "@/lib/supabase";
 import { colors } from "@/theme";
 
@@ -29,9 +30,13 @@ export type MessageCard = {
   payload: TableCard;
 };
 
+const NO_CARDS: MessageCard[] = [];
+
 /** Table cards posted into a conversation by other apps (incoming webhooks), live. */
 export function useMessageCards(conversationId: string) {
-  const [items, setItems] = useState<MessageCard[]>([]);
+  const [items, setItems] = useCachedState<MessageCard[]>(`conv-cards:${conversationId}`, NO_CARDS);
+  /** Goes up after every load, so form entries are asked for once the cards are known. */
+  const [version, setVersion] = useState(0);
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("message_cards")
@@ -40,13 +45,13 @@ export function useMessageCards(conversationId: string) {
       .order("created_at", { ascending: false })
       .limit(200);
     // Before the webhooks database update is applied the table doesn't exist: plain messages.
-    if (error) return;
-    setItems(
-      (data ?? []).filter(
-        (c) => (c.payload as { type?: string } | null)?.type === "table",
-      ) as unknown as MessageCard[],
-    );
-  }, [conversationId]);
+    if (error) return setVersion((v) => v + 1);
+    const tables = (data ?? []).filter(
+      (c) => (c.payload as { type?: string } | null)?.type === "table",
+    ) as unknown as MessageCard[];
+    setItems((prev) => reuseRows(prev, tables, (c) => c.message_id));
+    setVersion((v) => v + 1);
+  }, [conversationId, setItems]);
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
     const channel = supabase
@@ -72,7 +77,7 @@ export function useMessageCards(conversationId: string) {
     () => new Map(items.map((c) => [c.message_id, c])),
     [items],
   );
-  return { byMessage };
+  return { byMessage, version };
 }
 
 const TONE = {

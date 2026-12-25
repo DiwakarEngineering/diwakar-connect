@@ -5,6 +5,8 @@ import { router } from "expo-router";
 import { Briefcase, Mail, MapPin, MessageSquare, Phone, Video } from "lucide-react-native";
 import type { RpcRow } from "@/lib/database.types";
 import { relativeTime } from "@/lib/format";
+import { knownDirectChat, openChat } from "@/lib/open-chat";
+import { onSessionCacheCleared } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
 import { usePeopleById } from "@/providers/people";
@@ -15,6 +17,7 @@ import { Avatar } from "./ui";
 
 type Directory = RpcRow<"search_directory">;
 const cache = new Map<string, Directory | null>();
+onSessionCacheCleared(() => cache.clear());
 
 /** Department, contact details and role come from the directory (same visibility rules as the People tab). */
 async function loadDirectory(id: string, name: string) {
@@ -48,13 +51,17 @@ export function ProfileSheet({ userId, onClose }: { userId: string; onClose: () 
   }, [person, userId]);
 
   async function open(target: "chat" | "audio" | "video") {
-    setBusy(true);
-    const { data, error } = await supabase.rpc("get_or_create_direct_conversation", { p_other_user: userId });
-    setBusy(false);
-    if (error || !data) return Alert.alert("Couldn't open a chat", friendlyError(error));
+    let id = knownDirectChat(userId);
+    if (!id) {
+      setBusy(true);
+      const { data, error } = await supabase.rpc("get_or_create_direct_conversation", { p_other_user: userId });
+      setBusy(false);
+      if (error || !data) return Alert.alert("Couldn't open a chat", friendlyError(error));
+      id = data;
+    }
     onClose();
-    if (target === "chat") router.push({ pathname: "/chat/[id]", params: { id: data } });
-    else router.push({ pathname: "/call/[conversationId]", params: { conversationId: data, media: target } });
+    if (target === "chat") openChat(id);
+    else router.push({ pathname: "/call/[conversationId]", params: { conversationId: id, media: target } });
   }
 
   const name = person?.display_name ?? dir?.display_name ?? "Colleague";

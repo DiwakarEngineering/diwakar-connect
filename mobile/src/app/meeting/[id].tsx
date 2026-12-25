@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { Check, Copy, MessageSquare, Share2, UserCheck, UserX, Video } from "lucide-react-native";
 import type { Tables } from "@/lib/database.types";
+import { openChat } from "@/lib/open-chat";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
 import { usePeopleById } from "@/providers/people";
@@ -28,24 +29,22 @@ export default function MeetingScreen() {
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
-    const { data: m, error: e } = await supabase.from("meetings").select("*").eq("id", id).maybeSingle();
+    const [{ data: m, error: e }, inv, manage, waiting] = await Promise.all([
+      supabase.from("meetings").select("*").eq("id", id).maybeSingle(),
+      supabase.from("meeting_invitees").select("*").eq("meeting_id", id),
+      supabase.rpc("can_manage_meeting", { p_meeting: id }),
+      supabase.from("meeting_lobby").select("*").eq("meeting_id", id).eq("status", "waiting").order("created_at"),
+    ]);
     if (e || !m) {
       setError(e ? friendlyError(e) : "This meeting doesn't exist or you don't have access to it.");
       return;
     }
-    const [inv, manage, calls] = await Promise.all([
-      supabase.from("meeting_invitees").select("*").eq("meeting_id", id),
-      supabase.rpc("can_manage_meeting", { p_meeting: id }),
-      supabase.from("calls").select("id").eq("conversation_id", m.conversation_id).eq("status", "active").limit(1),
-    ]);
     setMeeting(m);
     setInvitees(inv.data ?? []);
     setCanManage(!!manage.data);
+    if (manage.data) setLobby(waiting.data ?? []);
+    const calls = await supabase.from("calls").select("id").eq("conversation_id", m.conversation_id).eq("status", "active").limit(1);
     setLive(!!calls.data?.length);
-    if (manage.data) {
-      const { data } = await supabase.from("meeting_lobby").select("*").eq("meeting_id", id).eq("status", "waiting").order("created_at");
-      setLobby(data ?? []);
-    }
     setNow(Date.now());
   }, [id]);
 
@@ -126,7 +125,7 @@ export default function MeetingScreen() {
             title="Meeting chat"
             variant="secondary"
             icon={<MessageSquare size={18} color={colors.ink800} />}
-            onPress={() => router.push({ pathname: "/chat/[id]", params: { id: meeting.conversation_id } })}
+            onPress={() => openChat(meeting.conversation_id)}
             style={{ flexGrow: 1 }}
           />
         </View>

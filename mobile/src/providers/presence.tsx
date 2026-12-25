@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState } from "react-native";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import type { Enums } from "@/lib/database.types";
@@ -8,8 +8,23 @@ import { PRESENCE_KIND, type PresenceKind } from "@/components/presence-icon";
 
 export type Activity = "call" | "meeting";
 type Meta = { online_at?: string; activity?: Activity | null };
-type Ctx = { online: Set<string>; activities: Map<string, Activity>; setMyActivity: (a: Activity | null) => void };
-const PresenceContext = createContext<Ctx>({ online: new Set(), activities: new Map(), setMyActivity: () => {} });
+type Ctx = { setMyActivity: (a: Activity | null) => void };
+const PresenceContext = createContext<Ctx>({ setMyActivity: () => {} });
+
+/** Who is connected and what they're doing. Kept outside React so that only the people who changed are redrawn. */
+type Status = "online" | Activity;
+let statuses = new Map<string, Status>();
+const listeners = new Set<() => void>();
+function setStatuses(next: Map<string, Status>) {
+  statuses = next;
+  for (const l of listeners) l();
+}
+function subscribe(l: () => void) {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
 
 /**
  * Same private presence channel as the website ("org:presence"), so phone and
@@ -17,8 +32,6 @@ const PresenceContext = createContext<Ctx>({ online: new Set(), activities: new 
  * channel in the background and rejoins when opened.
  */
 export function PresenceProvider({ userId, children }: { userId: string; children: ReactNode }) {
-  const [online, setOnline] = useState<Set<string>>(new Set());
-  const [activities, setActivities] = useState<Map<string, Activity>>(new Map());
   const [foreground, setForeground] = useState(AppState.currentState === "active");
   const channelRef = useRef<RealtimeChannel | null>(null);
   const activityRef = useRef<Activity | null>(null);
@@ -40,14 +53,13 @@ export function PresenceProvider({ userId, children }: { userId: string; childre
     channel
       .on("presence", { event: "sync" }, () => {
         const state = channel.presenceState<Meta>();
-        setOnline(new Set(Object.keys(state)));
-        const next = new Map<string, Activity>();
+        const next = new Map<string, Status>();
         for (const [uid, metas] of Object.entries(state)) {
           const all = metas.map((m) => m.activity).filter(Boolean) as Activity[];
           if (all.includes("meeting")) next.set(uid, "meeting");
-          else if (all.includes("call")) next.set(uid, "call");
+          else next.set(uid, all.includes("call") ? "call" : "online");
         }
-        setActivities(next);
+        setStatuses(next);
       })
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") await channel.track({ online_at: onlineAt.current, activity: activityRef.current });
@@ -58,13 +70,16 @@ export function PresenceProvider({ userId, children }: { userId: string; childre
     };
   }, [keepAlive, userId]);
 
+  // Signed out: nobody is shown as online to the next person.
+  useEffect(() => () => setStatuses(new Map()), []);
+
   const setMyActivity = useCallback((a: Activity | null) => {
     activityRef.current = a;
     setMyActivityState(a);
     void channelRef.current?.track({ online_at: onlineAt.current, activity: a });
   }, []);
 
-  const value = useMemo(() => ({ online, activities, setMyActivity }), [online, activities, setMyActivity]);
+  const value = useMemo(() => ({ setMyActivity }), [setMyActivity]);
   return <PresenceContext.Provider value={value}>{children}</PresenceContext.Provider>;
 }
 
@@ -77,13 +92,16 @@ export function usePresenceState(
   userId: string | undefined,
   availability: Enums<"availability"> | undefined,
 ): { label: string; color: string; online: boolean; kind: PresenceKind } {
-  const { online, activities } = usePresence();
-  if (!userId || !availability || availability === "offline" || !online.has(userId)) {
+  const status = useSyncExternalStore(
+    subscribe,
+    () => (userId ? statuses.get(userId) : undefined),
+    () => undefined,
+  );
+  if (!userId || !availability || availability === "offline" || !status) {
     return { label: "Offline", color: colors.ink300, online: false, kind: "offline" };
   }
-  const activity = activities.get(userId);
-  if (activity && availability !== "do_not_disturb") {
-    return { label: activity === "meeting" ? "In a meeting" : "In a call", color: colors.danger600, online: true, kind: "call" };
+  if (status !== "online" && availability !== "do_not_disturb") {
+    return { label: status === "meeting" ? "In a meeting" : "In a call", color: colors.danger600, online: true, kind: "call" };
   }
   return { label: AVAILABILITY[availability].label, color: AVAILABILITY[availability].color, online: true, kind: PRESENCE_KIND[availability] };
 }

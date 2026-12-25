@@ -7,34 +7,38 @@ import { AtSign, Bell, Check, ChevronRight, CircleCheck, CornerUpLeft, ExternalL
 import type { Enums, Tables } from "@/lib/database.types";
 import { relativeTime } from "@/lib/format";
 import { config } from "@/lib/config";
+import { openChat } from "@/lib/open-chat";
+import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
 import { useSession } from "@/providers/session";
-import { useActivity } from "@/providers/activity";
+import { useActivityActions } from "@/providers/activity";
 import { Avatar, Button } from "@/components/ui";
 import { AVAILABILITY, colors } from "@/theme";
 import { PRESENCE_KIND, PresenceIcon } from "@/components/presence-icon";
 
 const ICONS = { mention: AtSign, reply: CornerUpLeft, team_invite: Users, call: Phone, system: Bell } as const;
 
+const NO_NOTES: Tables<"notifications">[] = [];
+
 /** Profile, availability, status message, recent notifications and sign out. */
 export default function Me() {
   const { userId, profile, email, role, setProfile, signOut } = useSession();
-  const { refresh } = useActivity();
+  const { refresh } = useActivityActions();
   const [status, setStatus] = useState(profile.status_message ?? "");
   const [saving, setSaving] = useState(false);
-  const [notes, setNotes] = useState<Tables<"notifications">[]>([]);
-  const [waiting, setWaiting] = useState<number | null>(null);
+  const [notes, setNotes] = useCachedState<Tables<"notifications">[]>("notes", NO_NOTES);
+  const [waiting, setWaiting] = useCachedState<number | null>("approvals-waiting", null);
 
   const loadNotes = useCallback(async () => {
     const { data } = await supabase.from("notifications").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(30);
-    setNotes(data ?? []);
-  }, [userId]);
+    if (data) setNotes((prev) => reuseRows(prev, data, (n) => n.id));
+  }, [setNotes, userId]);
   useFocusEffect(
     useCallback(() => {
       void loadNotes();
       // Approvals waiting for me (null before the approvals database update is applied).
       void supabase.rpc("list_my_approvals", { p_scope: "waiting", p_limit: 200 }).then(({ data, error }) => setWaiting(error ? null : (data ?? []).length));
-    }, [loadNotes]),
+    }, [loadNotes, setWaiting]),
   );
 
   async function update(patch: Partial<Pick<Tables<"profiles">, "availability" | "status_message">>) {
@@ -49,12 +53,14 @@ export default function Me() {
   }
 
   async function openNote(n: Tables<"notifications">) {
+    if (n.conversation_id) openChat(n.conversation_id);
     if (!n.read_at) {
-      await supabase.from("notifications").update({ read_at: new Date().toISOString() }).eq("id", n.id);
+      const read_at = new Date().toISOString();
+      setNotes((all) => all.map((x) => (x.id === n.id ? { ...x, read_at } : x)));
+      await supabase.from("notifications").update({ read_at }).eq("id", n.id);
       refresh();
       void loadNotes();
     }
-    if (n.conversation_id) router.push({ pathname: "/chat/[id]", params: { id: n.conversation_id } });
   }
 
   async function markAll() {
