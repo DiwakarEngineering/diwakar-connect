@@ -14,6 +14,8 @@ type DialogProps = {
   size?: "sm" | "md" | "lg";
   /** Set while a request is in flight to stop accidental dismissal. */
   busy?: boolean;
+  /** Set when the window holds typed answers: a click outside it doesn't close it. */
+  keepOpen?: boolean;
 };
 
 const WIDTHS = { sm: "max-w-sm", md: "max-w-lg", lg: "max-w-2xl" };
@@ -22,8 +24,10 @@ const WIDTHS = { sm: "max-w-sm", md: "max-w-lg", lg: "max-w-2xl" };
  * Modal built on the native <dialog> element: focus is trapped and restored by
  * the browser, Escape closes it, and the rest of the page becomes inert.
  */
-export function Dialog({ open, onClose, title, description, children, footer, size = "md", busy = false }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, footer, size = "md", busy = false, keepOpen = false }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Where the mouse button went down: selecting text and letting go outside must not close the window.
+  const pressedOutside = useRef(false);
   const titleId = useId();
   const descId = useId();
 
@@ -45,20 +49,29 @@ export function Dialog({ open, onClose, title, description, children, footer, si
     return () => el.removeEventListener("cancel", onCancel);
   }, [busy, onClose]);
 
+  // Backspace outside a text field must never leave the page: some browsers and extensions
+  // treat it as "go back", which closed this window mid-task. Listened for on the whole page,
+  // because after a button in the window goes away nothing in it has the focus.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Backspace" && !isTextField(event.target)) event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
+
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       aria-describedby={description ? descId : undefined}
-      onKeyDown={(event) => {
-        // Backspace outside a text field must never leave the page (some browsers and
-        // extensions treat it as "go back", which closed this window mid-task).
-        const t = event.target as HTMLElement;
-        if (event.key === "Backspace" && !(t.isContentEditable || t.closest("input, textarea, select, [contenteditable='true']"))) event.preventDefault();
+      onPointerDown={(event) => {
+        pressedOutside.current = event.target === ref.current;
       }}
       onClick={(event) => {
         // Clicking the backdrop (the dialog element itself) closes it.
-        if (event.target === ref.current && !busy) onClose();
+        if (event.target === ref.current && pressedOutside.current && !busy && !keepOpen) onClose();
       }}
       className={clsx(
         "w-[calc(100%-2rem)] rounded-2xl border border-line bg-white p-0 text-ink-900 shadow-pop backdrop:bg-ink-950/40",
@@ -95,6 +108,14 @@ export function Dialog({ open, onClose, title, description, children, footer, si
       ) : null}
     </dialog>
   );
+}
+
+const NOT_TEXT = new Set(["button", "checkbox", "radio", "submit", "reset", "file", "range", "color", "image"]);
+
+function isTextField(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLInputElement) return !NOT_TEXT.has(target.type) && !target.readOnly;
+  return target instanceof HTMLTextAreaElement ? !target.readOnly : target.isContentEditable;
 }
 
 type ConfirmProps = {

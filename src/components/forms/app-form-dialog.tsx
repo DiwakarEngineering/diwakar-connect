@@ -22,9 +22,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select, Textarea } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
+import { isCompleteDate, keepTyped, onlyTyped, refreshKey } from "@/lib/form-cache";
+import { onSessionCacheCleared } from "@/lib/session-cache";
 import { fillFromReport, parseReport, reportFormat, type FillResult, type ParsedReport } from "@/lib/report-paste";
 import { useToast } from "@/components/ui/toast";
-import { FormApiError, openForm, submitForm, type ChannelForm } from "./use-channel-forms";
+import { FormApiError, formCache, submitForm, type ChannelForm } from "./use-channel-forms";
 
 const WIDTH = {
   full: "col-span-12",
@@ -32,6 +34,11 @@ const WIDTH = {
   third: "col-span-12 sm:col-span-4",
   quarter: "col-span-6 sm:col-span-3",
 } as const;
+
+/** Answers of a form that was closed without sending or cancelling, so nothing typed is lost. Memory only. */
+const drafts = new Map<string, { def: FormDefinition; values: FormValues; at: number }>();
+const DRAFT_MS = 12 * 60 * 60_000;
+onSessionCacheCleared(() => drafts.clear());
 
 /** Fills a channel form (e.g. the Diwakar Suite daily generation form) and posts the result in the channel. */
 export function AppFormDialog({
@@ -67,16 +74,29 @@ export function AppFormDialog({
   const initialPaste = useRef<string | null>(null);
   const initialEdit = useRef<FormValues | null>(null);
   const editing = edit ?? null;
+  // Something was typed or pasted: kept as a draft until it is sent or cancelled.
+  const dirty = useRef(false);
+  const [restored, setRestored] = useState(false);
+
+  // Remembered forms arrive twice (at once, then checked): what was typed in between always stays.
+  const latest = useRef<FormValues>({});
+  const typed = useRef<Set<string>>(new Set());
+  const dateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    latest.current = values;
+  }, [values]);
 
   const load = useCallback(
-    async (current: FormValues, base: FormDefinition | null) => {
+    async (current: FormValues, base: FormDefinition | null, onScreen: FormDefinition | null = null) => {
       if (!form) return;
       const n = ++request.current;
-      if (base) setRefreshing(true);
-      try {
-        const next = await openForm(form.id, base ? valuesToSend(base, current) : {});
-        if (n !== request.current) return;
-        let start = initialValues(next, current);
+      if (dateTimer.current) clearTimeout(dateTimer.current);
+      const key = refreshKey(base, current);
+      const sent = base ? valuesToSend(base, current) : {};
+      if (!onScreen) typed.current = new Set();
+
+      const show = (next: FormDefinition, now: FormValues) => {
+        let start = keepTyped(initialValues(next, now), now, typed.current);
         loaded.current = start;
         const report = pendingReport.current;
         pendingReport.current = null;
@@ -84,21 +104,33 @@ export function AppFormDialog({
           // The form now has this site's boxes: fill the rest of the report into them.
           const filled = fillFromReport(next.fields, start, report);
           start = filled.values as FormValues;
+          typed.current = new Set(Object.keys(start));
           setPasteResult({ filled: filled.filled, notes: filled.notes });
         }
         setDef(next);
         setValues(start);
         setLoadError(null);
-      } catch (e) {
+        setRefreshing(false);
+        setPasteFilling(false);
+      };
+
+      // Seen before for this site and date: on screen at once, then checked again quietly.
+      const seen = onScreen ? { form: onScreen, fresh: false } : formCache.peek(form.id, key);
+      if (seen && !onScreen) show(seen.form, current);
+      else if (base && !onScreen) setRefreshing(true);
+      if (seen?.fresh) return;
+      try {
+        const next = await formCache.load(form.id, key, sent);
         if (n !== request.current) return;
+        if (seen && JSON.stringify(seen.form) === JSON.stringify(next)) return;
+        show(next, base ? latest.current : onlyTyped(latest.current, typed.current));
+      } catch (e) {
+        if (n !== request.current || seen) return;
         pendingReport.current = null;
+        setRefreshing(false);
+        setPasteFilling(false);
         if (base) setMessage(e instanceof Error ? e.message : "Couldn't update the form.");
         else setLoadError(e instanceof Error ? e.message : "Couldn't open the form.");
-      } finally {
-        if (n === request.current) {
-          setRefreshing(false);
-          setPasteFilling(false);
-        }
       }
     },
     [form],
@@ -117,11 +149,28 @@ export function AppFormDialog({
       setPasteOpen(false);
       pendingReport.current = null;
       setPasteFilling(false);
+      setRefreshing(false);
+      setRestored(false);
+      dirty.current = false;
       initialPaste.current = pastedText?.trim() ? pastedText : null;
       initialEdit.current = edit?.values ?? null;
+      const draft = drafts.get(form.id);
+      if (draft && !pastedText?.trim() && !edit && Date.now() - draft.at < DRAFT_MS) {
+        dirty.current = true;
+        typed.current = new Set(Object.keys(draft.values));
+        loaded.current = draft.values;
+        setRestored(true);
+        setDef(draft.def);
+        setValues(draft.values);
+        void load(draft.values, draft.def, draft.def);
+        return;
+      }
       void load({}, null);
     }, 0);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      dirty.current = false;
+    };
     // pastedText and edit are read once, when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, load]);
@@ -140,6 +189,8 @@ export function AppFormDialog({
       setMessage(null);
       setPasteOpen(false);
       const next = result.values as FormValues;
+      dirty.current = true;
+      typed.current = new Set(Object.keys(next));
       setValues(next);
       setPasteResult({ filled: result.filled, notes: result.notes });
       if (result.needsRefresh) {
@@ -159,6 +210,7 @@ export function AppFormDialog({
     const t = setTimeout(() => {
       const merged: FormValues = { ...values, ...saved };
       setValues(merged);
+      typed.current = new Set(Object.keys(merged));
       const reload = def.fields.some((f) => isInput(f) && f.refresh && JSON.stringify(values[f.id] ?? "") !== JSON.stringify(merged[f.id] ?? ""));
       if (reload) void load(merged, def);
     }, 0);
@@ -173,6 +225,38 @@ export function AppFormDialog({
     const t = setTimeout(() => applyReport(text), 0);
     return () => clearTimeout(t);
   }, [def, applyReport]);
+
+  // The site and date in a pasted report are known before "Fill the form" is pressed: fetch that form now.
+  useEffect(() => {
+    if (!form || !def || !pasteOpen || !pasteText.trim()) return;
+    const t = setTimeout(() => {
+      const next = fillFromReport(def.fields, values, parseReport(pasteText));
+      if (next.needsRefresh) formCache.ahead(form.id, refreshKey(def, next.values), valuesToSend(def, next.values as FormValues));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [form, def, values, pasteOpen, pasteText]);
+
+  useEffect(() => {
+    if (form && def && !editing && dirty.current) drafts.set(form.id, { def, values, at: Date.now() });
+  }, [form, def, values, editing]);
+
+  function startAgain() {
+    if (!form) return;
+    drafts.delete(form.id);
+    dirty.current = false;
+    setRestored(false);
+    setErrors({});
+    setMessage(null);
+    setPasteResult(null);
+    setPasteText("");
+    void load({}, null);
+  }
+
+  function cancel() {
+    if (form && !editing) drafts.delete(form.id);
+    dirty.current = false;
+    onClose();
+  }
 
   // After a failed send, bring the first highlighted answer (or the message) into view.
   const formRef = useRef<HTMLFormElement>(null);
@@ -193,7 +277,13 @@ export function AppFormDialog({
     const next = { ...values, [field.id]: value };
     setValues(next);
     if (errors[field.id]) setErrors(({ [field.id]: _, ...rest }) => rest);
-    if (field.refresh && refreshNow && def && JSON.stringify(loaded.current[field.id] ?? "") !== JSON.stringify(value ?? "")) void load(next, def);
+    dirty.current = true;
+    typed.current.add(field.id);
+    if (!field.refresh || !refreshNow || !def || JSON.stringify(loaded.current[field.id] ?? "") === JSON.stringify(value ?? "")) return;
+    if (field.type !== "date") return void load(next, def);
+    // Not while a date is half typed or cleared, only once it stands still.
+    if (dateTimer.current) clearTimeout(dateTimer.current);
+    if (isCompleteDate(value)) dateTimer.current = setTimeout(() => void load({ ...latest.current, [field.id]: value }, def), 500);
   }
 
   async function submit() {
@@ -210,6 +300,9 @@ export function AppFormDialog({
         title: res.message ?? (editing ? "Entry corrected" : `${form.name} sent`),
         description: res.message ? undefined : editing ? "The post in the channel is updated." : "Posted in the channel.",
       });
+      drafts.delete(form.id);
+      dirty.current = false;
+      formCache.forget(form.id);
       onClose();
     } catch (e) {
       if (e instanceof FormApiError) {
@@ -226,13 +319,14 @@ export function AppFormDialog({
       open={form !== null}
       onClose={onClose}
       busy={busy}
+      keepOpen={def !== null}
       size="lg"
       title={(editing ? "Edit entry: " : "") + (def?.title ?? form?.name ?? "Form")}
       description={def?.description ?? form?.description ?? undefined}
       footer={
         def ? (
           <>
-            <Button onClick={onClose} disabled={busy}>
+            <Button onClick={cancel} disabled={busy}>
               Cancel
             </Button>
             <Button variant="primary" loading={busy} disabled={refreshing} onClick={() => void submit()}>
@@ -275,6 +369,14 @@ export function AppFormDialog({
               <span>{def.notice.text}</span>
             </div>
           ) : null}
+          {restored ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-800" role="status">
+              <span>Your answers from before are still here.</span>
+              <button type="button" onClick={startAgain} className="shrink-0 rounded font-medium underline-offset-2 hover:underline">
+                Start again
+              </button>
+            </div>
+          ) : null}
           {editing ? (
             <div className="flex items-start gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-800">
               <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -294,7 +396,7 @@ export function AppFormDialog({
             onDismiss={() => setPasteResult(null)}
           />
           <FormError message={message} />
-          <div className={clsx("grid grid-cols-12 gap-x-3 gap-y-3 transition-opacity", refreshing && "pointer-events-none opacity-60")} aria-busy={refreshing}>
+          <div className={clsx("grid grid-cols-12 gap-x-3 gap-y-3 transition-opacity", refreshing && "pointer-events-none opacity-60 duration-200")} aria-busy={refreshing}>
             {def.fields.map((f, i) =>
               isVisible(f, values) ? <FieldView key={(f.id ?? "") + i} field={f} values={values} error={isInput(f) ? errors[f.id] : undefined} onChange={change} /> : null,
             )}

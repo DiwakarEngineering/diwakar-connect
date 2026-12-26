@@ -143,6 +143,7 @@ export async function callFormEndpoint<T>(
   const signature = await signFormRequest(target.secret, timestamp, body);
   const unreachable = new ApiError("upstream_error", "Couldn't reach Diwakar Suite. Please try again in a moment.");
 
+  const started = Date.now();
   let res: Response;
   try {
     res = await fetch(url, {
@@ -168,6 +169,8 @@ export async function callFormEndpoint<T>(
   }
 
   const text = await res.text().catch(() => "");
+  // How long the other app took, to tell a slow Suite from a slow Connect.
+  logger.info("forms.upstream", { form: target.formId, event, ms: Date.now() - started });
   if (text.length > MAX_RESPONSE_BYTES) {
     logger.warn("forms.response_too_large", { form: target.formId, event });
     throw new ApiError("upstream_error", "Diwakar Suite sent too much data back.");

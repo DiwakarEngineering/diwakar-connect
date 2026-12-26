@@ -153,6 +153,10 @@ Every input field can also have `required`, `help`, `width` (`full`, `half`,
   on **Date** (add a `notice` if that site already has an entry for that day).
 - **`values`**: answers to fill in, e.g. an existing entry being corrected.
 - Field ids: letters, digits, `_ . -`, up to 60 characters. Up to 150 fields.
+- **Connect asks ahead of time**: `form.open` is also sent when a member opens a
+  channel with forms and when they paste a report, and again in the background when
+  a remembered form is shown. Answering it must not save or change anything. Connect
+  keeps an answer per site and date for up to 30 minutes in the member's tab.
 - **An empty `options` list**: when a required list is empty (say, no sites for
   this person), the form doesn't open and the member is told which list is empty
   and to ask for access in the Suite, with the email address Connect sent. An

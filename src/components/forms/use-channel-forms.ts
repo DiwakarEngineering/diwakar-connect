@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-import { useCachedState } from "@/lib/session-cache";
+import { FormCache } from "@/lib/form-cache";
+import { onSessionCacheCleared, useCachedState } from "@/lib/session-cache";
 import type { FormDefinition, FormValues } from "@/lib/app-forms";
 
 export type ChannelForm = { id: string; name: string; description: string | null };
@@ -25,6 +26,13 @@ export function useChannelForms(conversationId: string, isChannel: boolean) {
     const t = setTimeout(() => void reload(), 0);
     return () => clearTimeout(t);
   }, [reload]);
+
+  // Fetch the forms once the channel has settled, so the button opens them at once.
+  useEffect(() => {
+    if (!forms.length) return;
+    const t = setTimeout(() => forms.slice(0, 3).forEach((f) => formCache.ahead(f.id)), 250);
+    return () => clearTimeout(t);
+  }, [forms]);
 
   return { forms, reload };
 }
@@ -87,6 +95,10 @@ async function post<T>(path: string, values: FormValues, editMessageId?: string)
 }
 
 export const openForm = (formId: string, values: FormValues = {}) => post<{ form: FormDefinition }>(`/api/forms/${formId}/open`, values).then((r) => r.form);
+/** Forms already fetched in this tab, so they open at once. */
+export const formCache = new FormCache<FormDefinition>((formId, values) => openForm(formId, values as FormValues));
+onSessionCacheCleared(() => formCache.clear());
+
 /** Sends the answers; with editMessageId they correct that earlier entry (its post is updated in place). */
 export const submitForm = (formId: string, values: FormValues, editMessageId?: string) =>
   post<{ ok: true; messageId: string; edited?: boolean; message: string | null }>(`/api/forms/${formId}/submit`, values, editMessageId);
