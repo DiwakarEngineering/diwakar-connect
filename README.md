@@ -304,7 +304,7 @@ A native app for Android and iPhone lives in [`mobile/`](mobile/README.md) (Expo
 
 ### Android app (Google Play)
 
-The site is installable (web app manifest, icons, offline page) and can be published on Google Play as a Trusted Web Activity; see [docs/ANDROID.md](docs/ANDROID.md) for the step-by-step guide.
+The Android and iPhone app is in `mobile/`; see [docs/ANDROID.md](docs/ANDROID.md) for publishing it on Google Play. The website itself can also be installed (web app manifest, icons, offline page).
 
 Security headers (`X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, and a `Permissions-Policy` limiting camera/mic/screen to this origin) are set in `next.config.ts`.
 
