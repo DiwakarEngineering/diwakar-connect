@@ -3,7 +3,7 @@ import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet,
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
-import { BarChart3, CircleCheck, ClipboardList, FileText, IndianRupee, Copy, CornerUpLeft, Hash, Pencil, Phone, Pin, PinOff, Settings, Trash2, Users, Video } from "lucide-react-native";
+import { BarChart3, CircleCheck, ClipboardList, FileText, IndianRupee, Copy, CornerUpLeft, Flag, Hash, Pencil, Phone, Pin, PinOff, Settings, Trash2, Users, Video } from "lucide-react-native";
 import { useCachedState } from "@/lib/session-cache";
 import { useKeyboardInset } from "@/lib/keyboard";
 import { supabase } from "@/lib/supabase";
@@ -16,6 +16,8 @@ import { Avatar, EmptyState, IconButton, Loading } from "@/components/ui";
 import { PollSheet, useConversationPolls } from "@/chat/polls";
 import { useMessageCards } from "@/chat/table-card";
 import { ApprovalSheet, useConversationApprovals, type ApprovalKind } from "@/chat/approvals";
+import { setPersonBlocked, useBlockedPeople, type ReportTarget } from "@/lib/safety";
+import { ReportSheet } from "@/components/report-sheet";
 import { AttendanceBar, useChannelAttendance } from "@/chat/attendance";
 import { AppFormSheet, FormsBar, getFormEntry, useChannelForms, useFormEntries, type ChannelForm } from "@/chat/app-forms";
 import type { FormValues } from "@/chat/app-forms-logic";
@@ -37,14 +39,14 @@ export default function ConversationScreen() {
 
 function Conversation({ id }: { id: string }) {
   const { userId } = useSession();
-  const { meta, error } = useMeta(id, userId);
+  const { meta, error, reload } = useMeta(id, userId);
   if (error) return <EmptyState title="Conversation not available" description={error} />;
   if (!meta) return <Loading label="Opening conversation" />;
   // Deleting the chat's history starts it over.
-  return <Ready key={meta.clearedAt ?? "all"} meta={meta} />;
+  return <Ready key={meta.clearedAt ?? "all"} meta={meta} reloadMeta={reload} />;
 }
 
-function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]> }) {
+function Ready({ meta, reloadMeta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>; reloadMeta: () => Promise<void> }) {
   const { userId, isAdmin, settings } = useSession();
   const { showAsRead } = useActivityActions();
   const insets = useSafeAreaInsets();
@@ -85,6 +87,17 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
     }
   }
   const [creating, setCreating] = useState<ApprovalKind | null>(null);
+  // Report a message; block or unblock the other person (from their profile card).
+  const [reporting, setReporting] = useState<ReportTarget | null>(null);
+  const blockedPeople = useBlockedPeople();
+  const iBlocked = !!meta.otherUserId && !!blockedPeople?.includes(meta.otherUserId);
+  const wasBlocked = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (meta.kind !== "direct" || blockedPeople === null) return;
+    // Blocked or unblocked while this chat is open: ask again whether I can write here.
+    if (wasBlocked.current !== null && wasBlocked.current !== iBlocked) void reloadMeta();
+    wasBlocked.current = iBlocked;
+  }, [blockedPeople, iBlocked, meta.kind, reloadMeta]);
   const [receipts, setReceipts] = useCachedState<Receipts>(`conv-receipts:${meta.id}`, {});
 
   const ids = useMemo(() => {
@@ -176,6 +189,8 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
     if (own && m.body && meta.canPost && (editWindow === null || now - new Date(m.created_at).getTime() < editWindow * 60_000))
       list.push({ label: "Edit", icon: <Pencil size={20} color={colors.ink600} />, onPress: () => composer.current?.edit(m) });
     const appPost = m.sender_id === null && m.kind === "user";
+    if (!own && m.sender_id && blockedPeople !== null)
+      list.push({ label: "Report message", icon: <Flag size={20} color={colors.ink600} />, onPress: () => setTimeout(() => setReporting({ kind: "message", id: m.id }), 350) });
     if ((own && (settings?.allow_message_delete ?? true)) || isAdmin || (appPost && meta.canManage))
       list.push({
         label: own || appPost ? "Delete" : "Delete (moderate)",
@@ -378,7 +393,19 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
         />
       ) : (
         <View style={[st.readOnly, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <Text style={st.readOnlyText}>You can read this conversation but not post in it.</Text>
+          <Text style={st.readOnlyText}>
+            {iBlocked ? `You blocked ${other?.display_name ?? "this person"}.` : meta.kind === "direct" ? "You can't send messages in this chat right now." : "You can read this conversation but not post in it."}
+          </Text>
+          {iBlocked ? (
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => void setPersonBlocked(meta.otherUserId!, false).catch((e: Error) => Alert.alert("Couldn't unblock", e.message))}
+              style={st.unblock}
+            >
+              <Text style={st.unblockText}>Unblock</Text>
+            </Pressable>
+          ) : null}
         </View>
       )}
 
@@ -427,6 +454,7 @@ function Ready({ meta }: { meta: NonNullable<ReturnType<typeof useMeta>["meta"]>
           }, 350) })),
         ]}
       />
+      <ReportSheet target={reporting} onClose={() => setReporting(null)} />
       <ApprovalSheet
         visible={creating !== null}
         onClose={() => setCreating(null)}
@@ -460,6 +488,8 @@ const st = StyleSheet.create({
   typing: { fontSize: 12, color: colors.ink500, fontStyle: "italic", paddingHorizontal: 16, paddingBottom: 4 },
   readOnly: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12, alignItems: "center" },
   readOnlyText: { fontSize: 13, color: colors.ink500 },
+  unblock: { marginTop: 6, minHeight: 36, justifyContent: "center", paddingHorizontal: 16 },
+  unblockText: { fontSize: 14, fontWeight: "700", color: colors.brand700 },
   quickRow: { flexDirection: "row", justifyContent: "space-around", paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line, marginBottom: 4 },
   quick: { width: 46, height: 46, alignItems: "center", justifyContent: "center", borderRadius: 23, backgroundColor: colors.canvas },
 });

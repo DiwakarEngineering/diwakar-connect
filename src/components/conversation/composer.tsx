@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { BarChart3, CircleCheck, ClipboardList, FileText, IndianRupee, Paperclip, Plus, SendHorizontal, Smile, X, File as FileIcon } from "lucide-react";
 import { Menu } from "@/components/ui/menu";
@@ -17,7 +17,7 @@ import type { Message, SendInput } from "./types";
 
 type Props = {
   placeholder: string;
-  disabledReason?: string | null;
+  disabledReason?: ReactNode;
   mentionCandidates: Person[];
   maxAttachmentMb: number;
   replyTo?: { message: Message; senderName: string } | null;

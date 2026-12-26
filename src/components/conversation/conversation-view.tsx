@@ -33,6 +33,7 @@ import { TableCardView } from "@/components/cards/table-card";
 import { getFormEntry, useChannelForms, useFormEntries, type ChannelForm } from "@/components/forms/use-channel-forms";
 import type { FormValues } from "@/lib/app-forms";
 import { FormsBar } from "@/components/forms/forms-bar";
+import { BlockedNotice } from "@/components/safety/blocked-notice";
 import { AttendanceBar } from "@/components/attendance/attendance-bar";
 import { useChannelAttendance } from "@/components/attendance/use-channel-attendance";
 
@@ -49,6 +50,7 @@ const loaders = {
   approval: () => import("@/components/approvals/approval-dialog").then((m) => m.ApprovalDialog),
   poll: () => import("@/components/polls/poll-dialog").then((m) => m.PollDialog),
   form: () => import("@/components/forms/app-form-dialog").then((m) => m.AppFormDialog),
+  report: () => import("@/components/safety/report-dialog").then((m) => m.ReportDialog),
   attendance: () => import("@/components/attendance/attendance-dialog").then((m) => m.AttendanceDialog),
 };
 const ThreadPanel = dynamic(loaders.thread, { ssr: false });
@@ -61,6 +63,7 @@ const AddPeopleDialog = dynamic(loaders.addPeople, { ssr: false });
 const ApprovalDialog = dynamic(loaders.approval, { ssr: false });
 const PollDialog = dynamic(loaders.poll, { ssr: false });
 const AppFormDialog = dynamic(loaders.form, { ssr: false });
+const ReportDialog = dynamic(loaders.report, { ssr: false });
 const AttendanceDialog = dynamic(loaders.attendance, { ssr: false });
 
 type Panel =
@@ -227,6 +230,7 @@ function ReadyConversation({
   const oldestAt = api.store.timeline.length ? api.store.messages.get(api.store.timeline[0]!)?.created_at : undefined;
   const attendance = useChannelAttendance(meta.id, meta.kind === "channel", newestSaved, oldestAt);
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [reporting, setReporting] = useState<Message | null>(null);
   // A daily report pasted in the message box, to fill the form from.
   const [pastedReport, setPastedReport] = useState<string | null>(null);
   // Correcting an entry in Connect: the posts the viewer may edit, and the one being edited.
@@ -475,7 +479,9 @@ function ReadyConversation({
     ? null
     : archived
       ? "This channel is archived. You can read the history but not post."
-      : "You can't post in this conversation.";
+      : meta.kind === "direct" && meta.otherUserId
+        ? <BlockedNotice userId={meta.otherUserId} name={people.get(meta.otherUserId)?.display_name ?? "this person"} onUnblocked={() => void reloadMeta()} />
+        : "You can't post in this conversation.";
 
   const isChannel = meta.kind === "channel";
   const other = meta.otherUserId ? people.get(meta.otherUserId) : undefined;
@@ -522,6 +528,7 @@ function ReadyConversation({
         <MessageList
           api={api}
           attendanceFor={attendance.attendance ? attendance.markFor : undefined}
+          onReport={setReporting}
           people={people}
           me={me}
           permissions={permissions}
@@ -597,6 +604,7 @@ function ReadyConversation({
             onCreated={() => void approvals.reload()}
           />
         </WhenOpened>
+        {reporting ? <ReportDialog messageId={reporting.id} onClose={() => setReporting(null)} /> : null}
         <WhenOpened open={registerOpen}>
           <AttendanceDialog
             open={registerOpen}

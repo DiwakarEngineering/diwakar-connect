@@ -566,6 +566,33 @@ export type Database = {
       };
       attendance_register: { Args: { p_conversation_id: string; p_from: string; p_to: string }; Returns: Json };
       correct_attendance: { Args: { p_conversation_id: string; p_user_id: string; p_day: string; p_status: string; p_note: string }; Returns: undefined };
+      block_user: { Args: { p_user_id: string }; Returns: undefined };
+      unblock_user: { Args: { p_user_id: string }; Returns: undefined };
+      list_blocked_users: { Args: never; Returns: string[] };
+      report_content: { Args: { p_reason: string; p_message_id?: string | null; p_user_id?: string | null; p_details?: string | null }; Returns: undefined };
+      list_reports: {
+        Args: { p_open_only?: boolean };
+        Returns: {
+          id: string;
+          reason: "harassment" | "inappropriate" | "spam" | "other";
+          details: string | null;
+          created_at: string;
+          reporter_name: string | null;
+          reported_user_id: string | null;
+          reported_name: string | null;
+          message_id: string | null;
+          message_text: string | null;
+          message_files: number;
+          message_at: string | null;
+          message_deleted: boolean | null;
+          place: string | null;
+          status: "open" | "action_taken" | "dismissed";
+          handled_by_name: string | null;
+          handled_at: string | null;
+          handled_note: string | null;
+        }[];
+      };
+      resolve_report: { Args: { p_report_id: string; p_status: string; p_note?: string | null; p_remove_message?: boolean }; Returns: undefined };
       get_conversation_overview: { Args: { p_conversation: string }; Returns: Json };
       get_app_form_entry: {
         Args: { p_message_id: string };

@@ -10,6 +10,7 @@ const TABS = [
   { href: "/admin/departments", label: "Departments" },
   { href: "/admin/teams", label: "Teams" },
   { href: "/admin/meetings", label: "Meetings" },
+  { href: "/admin/reports", label: "Reports" },
   { href: "/admin/audit", label: "Audit log" },
   { href: "/admin/settings", label: "Settings" },
 ];

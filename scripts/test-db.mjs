@@ -1485,6 +1485,81 @@ async function main() {
     });
   }
 
+  console.log("\nReport and block");
+  {
+    const direct = (await as(alice, ({ one }) => one("select public.get_or_create_direct_conversation($1) as id", [bob]))).id;
+    const send = (user, body, extra = "") =>
+      as(user, ({ one }) => one(`insert into public.messages (conversation_id, sender_id, body, mentions) values ($1, $2, $3, '{${extra}}') returning id`, [direct, user, body]));
+    const canPost = async (user) => (await as(user, ({ one }) => one("select public.can_post_to_conversation($1) as ok", [direct]))).ok;
+    const blocked = async (user) => (await as(user, ({ one }) => one("select public.list_blocked_users() as l"))).l;
+
+    await check("a block stops both sides in their one-to-one chat, silently, and can be undone", async () => {
+      await send(bob, "before the block");
+      await as(alice, ({ q }) => q("select public.block_user($1)", [bob]));
+      await as(alice, ({ q }) => q("select public.block_user($1)", [bob]));
+      assert(!(await canPost(bob)) && !(await canPost(alice)), "can still write");
+      await expectError(send(bob, "hello?"));
+      await expectError(send(alice, "hello?"));
+      assert((await blocked(alice)).join() === bob && (await blocked(bob)).length === 0, "wrong list, or bob can see it");
+      await expectError(as(bob, ({ q }) => q("select * from public.user_blocks")));
+      await expectError(as(alice, ({ q }) => q("select public.block_user($1)", [alice])), /yourself/);
+      // Bob can't lift it; alice can.
+      await as(bob, ({ q }) => q("select public.unblock_user($1)", [alice]));
+      assert(!(await canPost(bob)), "bob lifted the block");
+      await as(alice, ({ q }) => q("select public.unblock_user($1)", [bob]));
+      assert((await canPost(bob)) && (await canPost(alice)), "still blocked");
+      await send(bob, "after the block");
+    });
+
+    await check("group chats go on during a block, but the blocked person's mentions don't notify", async () => {
+      const group = (await as(manager, ({ one }) => one("select public.create_group_conversation($1, 'Site group') as id", [[alice, bob]]))).id;
+      const mention = () => as(bob, ({ q }) => q("insert into public.messages (conversation_id, sender_id, body, mentions) values ($1, $2, 'hi', $3)", [group, bob, [alice]]));
+      const told = async () => (await rows("select count(*)::int as n from public.notifications where user_id = $1 and conversation_id = $2 and kind = 'mention'", [alice, group]))[0].n;
+      await mention();
+      const before = await told();
+      assert(before === 1, `mention normally notifies: ${before}`);
+      await as(alice, ({ q }) => q("select public.block_user($1)", [bob]));
+      await mention();
+      assert((await told()) === before, "blocked person still notifies");
+      await as(alice, ({ q }) => q("select public.unblock_user($1)", [bob]));
+    });
+
+    await check("a reported message reaches administrators with its text, and can be removed", async () => {
+      const bad = (await send(bob, "something rude")).id;
+      const report = (user, args) => as(user, ({ q }) => q("select public.report_content($1, $2, $3, $4)", args));
+      await expectError(report(mallory, ["spam", bad, null, null]), /available/);
+      await expectError(report(alice, ["boring", bad, null, null]), /reason/);
+      await expectError(report(bob, ["spam", bad, null, null]), /yourself/);
+      await report(alice, ["harassment", bad, null, "Please look"]);
+      await report(alice, ["harassment", bad, null, null]); // twice: still one
+      await report(alice, ["other", null, bob, null]); // the person
+      await expectError(as(alice, ({ q }) => q("select * from public.list_reports()")), /administrators/);
+      await expectError(as(manager, ({ q }) => q("select * from public.list_reports()")), /administrators/);
+      await expectError(as(alice, ({ q }) => q("select * from public.content_reports")));
+      const list = await as(admin, ({ q }) => q("select * from public.list_reports()"));
+      assert(list.length === 2, `reports: ${list.length}`);
+      const one = list.find((r) => r.message_id === bad);
+      assert(one.message_text === "something rude" && one.details === "Please look" && one.reported_user_id === bob, JSON.stringify(one));
+      assert((await rows("select 1 from public.notifications where user_id = $1 and title = 'New report to review'", [admin])).length === 2, "admin not told");
+      await expectError(as(alice, ({ q }) => q("select public.resolve_report($1, 'dismissed')", [one.id])), /administrators/);
+      await as(admin, ({ q }) => q("select public.resolve_report($1, 'action_taken', 'Spoke to them', true)", [one.id]));
+      const m = (await rows("select body, deleted_at, deleted_by from public.messages where id = $1", [bad]))[0];
+      assert(m.deleted_at && m.deleted_by === admin && m.body === "", JSON.stringify(m));
+      await expectError(as(admin, ({ q }) => q("select public.resolve_report($1, 'dismissed')", [one.id])), /already handled/);
+      const done = (await as(admin, ({ q }) => q("select * from public.list_reports(false)"))).find((r) => r.id === one.id);
+      assert(done.status === "action_taken" && done.message_text === "something rude" && done.message_deleted, JSON.stringify(done));
+      assert((await rows("select 1 from public.notifications where user_id = $1 and title = 'Your report was reviewed'", [alice])).length === 1, "alice not told");
+      assert((await rows("select 1 from public.audit_logs where action = 'report.handled' and target_id = $1", [bob])).length === 1, "not logged");
+    });
+
+    await check("an administrator doesn't see or handle a report about themselves", async () => {
+      await as(alice, ({ q }) => q("select public.report_content('other', null, $1)", [admin]));
+      const id = (await rows("select id from public.content_reports where reported_user_id = $1", [admin]))[0].id;
+      assert(!(await as(admin, ({ q }) => q("select * from public.list_reports()"))).some((r) => r.id === id), "visible");
+      await expectError(as(admin, ({ q }) => q("select public.resolve_report($1, 'dismissed')", [id])), /available/);
+    });
+  }
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     process.exitCode = 1;

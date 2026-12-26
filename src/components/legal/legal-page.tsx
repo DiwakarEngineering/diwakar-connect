@@ -4,7 +4,7 @@ import { BrandLockup } from "@/components/brand-mark";
 import { COMPANY_NAME } from "@/lib/constants";
 
 /** Effective date shown on the privacy policy and the account deletion page. */
-export const LEGAL_UPDATED = "9 December 2026";
+export const LEGAL_UPDATED = "26 December 2026";
 
 /**
  * Contact address for privacy and deletion requests. Set SUPPORT_EMAIL as a
