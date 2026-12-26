@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as Clipboard from "expo-clipboard";
 import { ChevronDown, ClipboardList, ClipboardPaste, Info, Plus, TriangleAlert, X } from "lucide-react-native";
 import { config } from "@/lib/config";
-import { fillFromReport, parseReport, type FillResult, type ParsedReport } from "@/lib/report-paste";
+import { fillFromReport, parseReport, reportFormat, type FillResult, type ParsedReport } from "@/lib/report-paste";
 import { reuseRows, useCachedState } from "@/lib/session-cache";
 import { supabase } from "@/lib/supabase";
 import { Button, IconButton } from "@/components/ui";
@@ -340,6 +341,7 @@ export function AppFormSheet({
               ) : null}
               <PasteReport
                 open={pasteOpen}
+                format={pasteOpen ? reportFormat(def.fields, values) : null}
                 text={pasteText}
                 result={pasteFilling ? null : pasteResult}
                 filling={pasteFilling}
@@ -369,6 +371,7 @@ export function AppFormSheet({
 /** "Paste report": fill the form from the text technicians already write (the WhatsApp daily report). */
 function PasteReport({
   open,
+  format,
   text,
   result,
   filling,
@@ -379,6 +382,8 @@ function PasteReport({
   onDismiss,
 }: {
   open: boolean;
+  /** The blank format for the chosen site and date. */
+  format: ReturnType<typeof reportFormat> | null;
   text: string;
   result: Pick<FillResult, "filled" | "notes"> | null;
   filling: boolean;
@@ -388,6 +393,8 @@ function PasteReport({
   onFill: () => void;
   onDismiss: () => void;
 }) {
+  const [showFormat, setShowFormat] = useState(false);
+  const [copied, setCopied] = useState(false);
   if (filling) {
     return (
       <View style={st.notice} accessibilityLiveRegion="polite">
@@ -401,6 +408,42 @@ function PasteReport({
       <View style={st.pasteBox}>
         <Text style={st.label}>Paste the daily report</Text>
         <Text style={st.help}>The whole text, from &quot;Daily Generation Report&quot; to the end. You can check every answer before sending.</Text>
+        {format ? (
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showFormat }} onPress={() => setShowFormat((v) => !v)} hitSlop={8} style={{ alignSelf: "flex-start" }}>
+            <Text style={st.addText}>{showFormat ? "Hide the format" : "See the format"}</Text>
+          </Pressable>
+        ) : null}
+        {showFormat && format ? (
+          <View style={st.format}>
+            <Text style={st.formatText} selectable>
+              {format.text}
+            </Text>
+            <Text style={st.help}>
+              Put your readings in place of ____.{format.weather.length ? ` Weather: ${format.weather.join(", ")}.` : ""} For a failure, write the times and the reason, for example: Grid Failure:- 14:07 to 14:25, supply outage.
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+              <Button
+                title={copied ? "Copied" : "Copy format"}
+                variant="secondary"
+                onPress={() =>
+                  void Clipboard.setStringAsync(format.text).then(() => {
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2000);
+                  })
+                }
+              />
+              <Button
+                title="Fill it in here"
+                variant="secondary"
+                disabled={!!text.trim()}
+                onPress={() => {
+                  onText(format.text);
+                  setShowFormat(false);
+                }}
+              />
+            </View>
+          </View>
+        ) : null}
         <TextInput
           style={[st.input, st.textarea, { minHeight: 140 }]}
           multiline
@@ -664,6 +707,8 @@ const st = StyleSheet.create({
   sumLabel: { fontSize: 13, fontWeight: "600", color: colors.ink500 },
   sumValue: { fontSize: 20, fontWeight: "800", color: colors.ink900 },
   pasteBox: { gap: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, borderRadius: 12, padding: 12 },
+  format: { gap: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, borderRadius: 10, padding: 10 },
+  formatText: { fontSize: 14, lineHeight: 20, color: colors.ink800 },
   pasteResult: { gap: 4, backgroundColor: colors.success50, borderRadius: 10, padding: 10 },
   pasteResultTitle: { flex: 1, fontSize: 14, fontWeight: "600", color: colors.success600 },
   pasteNote: { fontSize: 13, color: colors.warning600 },

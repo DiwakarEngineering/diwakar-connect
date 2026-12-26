@@ -364,7 +364,9 @@ paste that text instead of typing every box:
 - **In the channel:** paste the report in the message box. Connect shows
   *"This looks like a daily generation report"* with **Fill Daily generation from it**
   (or **Send as a message** to post the text as before).
-- **In the form:** **Paste report** at the top of the form.
+- **In the form:** **Paste report** at the top of the form. **See the format** there
+  shows the report with blanks for the chosen site and date (its own inverters), to
+  copy or fill in on the spot.
 
 Connect reads the text **in the member's browser or phone**, fills the form, and
 shows what it filled plus anything to check ("Weather: "Cloudy Sky" isn't one of
