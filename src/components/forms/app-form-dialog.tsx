@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select, Textarea } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
-import { fillFromReport, parseReport, type FillResult, type ParsedReport } from "@/lib/report-paste";
+import { fillFromReport, parseReport, reportFormat, type FillResult, type ParsedReport } from "@/lib/report-paste";
 import { useToast } from "@/components/ui/toast";
 import { FormApiError, openForm, submitForm, type ChannelForm } from "./use-channel-forms";
 
@@ -283,6 +283,7 @@ export function AppFormDialog({
           ) : null}
           <PasteReport
             open={pasteOpen}
+            format={pasteOpen ? reportFormat(def.fields, values) : null}
             text={pasteText}
             result={pasteFilling ? null : pasteResult}
             filling={pasteFilling}
@@ -446,6 +447,7 @@ function FieldView({
 /** "Paste report": fill the form from the text technicians already write (the WhatsApp daily report). */
 function PasteReport({
   open,
+  format,
   text,
   result,
   filling,
@@ -456,6 +458,8 @@ function PasteReport({
   onDismiss,
 }: {
   open: boolean;
+  /** The blank format for the chosen site and date. */
+  format: ReturnType<typeof reportFormat> | null;
   text: string;
   result: Pick<FillResult, "filled" | "notes"> | null;
   filling: boolean;
@@ -465,6 +469,8 @@ function PasteReport({
   onFill: () => void;
   onDismiss: () => void;
 }) {
+  const [showFormat, setShowFormat] = useState(false);
+  const [copied, setCopied] = useState(false);
   if (filling) {
     return (
       <div className="flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-800" role="status">
@@ -475,10 +481,55 @@ function PasteReport({
   if (open) {
     return (
       <div className="space-y-2 rounded-xl border border-line bg-canvas p-3">
-        <label htmlFor="paste-report" className="block text-sm font-medium text-ink-800">
-          Paste the daily report
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="paste-report" className="block text-sm font-medium text-ink-800">
+            Paste the daily report
+          </label>
+          {format ? (
+            <button type="button" aria-expanded={showFormat} onClick={() => setShowFormat((v) => !v)} className="rounded text-sm font-medium text-brand-700 hover:underline">
+              {showFormat ? "Hide the format" : "See the format"}
+            </button>
+          ) : null}
+        </div>
         <p className="text-xs text-ink-500">The whole text, from &quot;Daily Generation Report&quot; to the end. You can check every answer before sending.</p>
+        {showFormat && format ? (
+          <div className="space-y-2 rounded-lg border border-line bg-white p-3">
+            <pre aria-label="Report format" tabIndex={0} className="max-h-56 overflow-auto whitespace-pre-wrap font-sans text-sm text-ink-800">
+              {format.text}
+            </pre>
+            <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-500">
+              <li>Put your readings in place of ____.</li>
+              {format.weather.length ? <li>Weather: {format.weather.join(", ")}.</li> : null}
+              <li>For a failure, write the times and the reason, for example: Grid Failure:- 14:07 to 14:25, supply outage.</li>
+            </ul>
+            <div className="flex justify-end gap-2">
+              <Button
+                size="sm"
+                onClick={() =>
+                  void navigator.clipboard?.writeText(format.text).then(
+                    () => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 2000);
+                    },
+                    () => undefined,
+                  )
+                }
+              >
+                {copied ? "Copied" : "Copy format"}
+              </Button>
+              <Button
+                size="sm"
+                disabled={!!text.trim()}
+                onClick={() => {
+                  onText(format.text);
+                  setShowFormat(false);
+                }}
+              >
+                Fill it in here
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <Textarea id="paste-report" rows={6} value={text} autoFocus onChange={(e) => onText(e.target.value)} placeholder={"📊 Daily Generation Report\n📍 Plant: 4.45 MW | Thikariya site\n📅 Date: 13/12/2026\n..."} />
         <div className="flex justify-end gap-2">
           <Button size="sm" onClick={onCancel}>

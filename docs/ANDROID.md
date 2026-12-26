@@ -1,126 +1,155 @@
 # Publishing Diwakar Connect on Google Play (Android)
 
-The Android app is a **Trusted Web Activity (TWA)**: a small Play Store app that opens
-<https://diwakar-connect.engineering-aeb.workers.dev> full-screen, without a browser bar.
-It runs the same website, so **every website deploy updates the app instantly** — there is
-no separate Android code to maintain.
+The Android app is the native app in `mobile/` (Expo / React Native), package
+`com.diwakarsolar.connect`. Website changes reach the phone app only where they
+run on the server; anything on the phone's screens needs a new build.
 
-The website already provides everything a TWA needs:
+## 1. Build
 
-| URL | Purpose |
-| --- | --- |
-| `/manifest.webmanifest` | Web app manifest (name, colours, icons, start URL) |
-| `/icons/icon-192.png`, `/icons/icon-512.png` | App icons |
-| `/icons/maskable-192.png`, `/icons/maskable-512.png` | Maskable (adaptive) Android icons |
-| `/icons/apple-touch-icon.png` | iPhone home-screen icon |
-| `/sw.js` | Service worker (shows an offline page only; never caches app data) |
-| `/offline` | Page shown when the device has no connection |
-| `/.well-known/assetlinks.json` | Digital Asset Links: proves the app and the site belong together |
+```bash
+cd mobile
+ANDROID_HOME=/path/to/android-sdk JAVA_HOME=/path/to/jdk-17 \
+ANDROID_KEYSTORE=/path/to/signing.keystore ANDROID_KEY_ALIAS=diwakar-connect \
+ANDROID_KEYSTORE_PASSWORD=... ANDROID_KEY_PASSWORD=... \
+npm run build:android
+```
 
-All of these are public (no sign-in needed).
+It takes about 10 minutes and writes to `mobile/dist-android/`:
 
----
+- `diwakar-connect-<version>.aab`: upload this to Google Play.
+- `diwakar-connect-<version>.apk`: install this directly on a phone to test.
 
-## 1. Build the Android app with PWABuilder
+Before every new upload raise `version` and `android.versionCode` in
+`mobile/app.json`. Google refuses a version code it has seen before. After
+removing a permission or plugin, delete the generated `mobile/android/` folder
+first, or the old setting stays in the app.
 
-1. Open <https://www.pwabuilder.com>, enter `https://diwakar-connect.engineering-aeb.workers.dev` and click **Start**.
-2. Click **Package for stores** → **Android** → **Generate Package** (open **Options** first).
-3. Fill in:
+**The upload key.** Its SHA-256 fingerprint is
+`9D:2A:E1:DD:9F:24:AB:8D:C8:AB:4B:F4:E6:8F:01:15:DE:74:6B:2A:7E:B9:65:56:14:85:05:D3:CF:79:29:4E`.
+Keep the keystore file and its passwords in a safe place outside this repository.
+With Play App Signing on, a lost upload key can be reset in Play Console.
 
-   | Option | Value |
-   | --- | --- |
-   | Package ID | `com.diwakarsolar.connect` |
-   | App name / Short name | `Diwakar Connect` |
-   | Version | `1.0.0` |
-   | Version code | `1` |
-   | Theme colour | `#F06A1A` |
-   | Background colour | `#FFFFFF` |
-   | Signing key | **Create new** (fill in your organisation's details) |
+## 2. Create the app in Play Console
 
-4. Download the zip. It contains:
-   - `*.aab` — the bundle you upload to Google Play
-   - `*.apk` — for installing directly on a phone to test
-   - `assetlinks.json` — contains the SHA-256 fingerprint of your signing key
-   - `signing.keystore` and `signing-key-info.txt` — **your signing key and its passwords**
+1. **Create app**: name *Diwakar Connect*, language English (India), type *App*, *Free*.
+2. **Test and release → Testing → Internal testing → Create new release**. Accept
+   Play App Signing, upload the `.aab`, and save. Add testers by email (up to 100)
+   and send them the opt-in link.
+3. Phones that have the app from a directly installed `.apk` must uninstall it first:
+   Google signs the store version with a different key.
 
-> **Back up `signing.keystore` and `signing-key-info.txt` somewhere safe (e.g. a password
-> manager or company vault).** You need them for every future update. If they are lost you
-> cannot update the app under the same listing.
+## 3. Link the app to the website
 
-## 2. Link the app to the website (Cloudflare)
-
-In Cloudflare: **Workers & Pages → diwakar-connect → Settings → Variables and Secrets**
-(the runtime variables, **not** the Builds variables), add two **Text** variables:
+In Play Console open the **App signing** page and copy the SHA-256 of the *App signing key
+certificate*. In Cloudflare (**Workers & Pages → diwakar-connect → Settings →
+Variables and Secrets**) set these runtime variables and deploy:
 
 | Name | Value |
 | --- | --- |
 | `ANDROID_PACKAGE_NAME` | `com.diwakarsolar.connect` |
-| `ANDROID_SHA256_FINGERPRINTS` | the `sha256_cert_fingerprints` value from the zip's `assetlinks.json` (looks like `AB:CD:12:…`) |
+| `ANDROID_SHA256_FINGERPRINTS` | the App signing key's SHA-256, a comma, then the upload key's SHA-256 above |
+| `SUPPORT_EMAIL` | the address shown on the privacy and delete-account pages |
 
-Click **Deploy**, then open
-<https://diwakar-connect.engineering-aeb.workers.dev/.well-known/assetlinks.json>.
-It should show your package name and fingerprint (an empty `[]` means the variables are not set yet).
+Check <https://connect.diwakarsolar.com/.well-known/assetlinks.json>: both
+fingerprints must be listed. Meeting links then open in the app.
 
-## 3. Test on a phone
+## 4. Store listing
 
-Copy the `.apk` to an Android phone and install it (allow "install unknown apps" when asked).
-Open it and sign in.
+| Field | Text |
+| --- | --- |
+| App name | Diwakar Connect |
+| Short description | Chat, calls, meetings and daily work for the Diwakar Solar team. |
+| Category | Business |
+| Privacy policy | `https://connect.diwakarsolar.com/privacy` |
 
-- **No address bar at the top** → the app and site are linked correctly.
-- **An address bar is visible** → the fingerprint or package name doesn't match. Re-check step 2
-  (it can take a few minutes for Android to re-check; uninstall and reinstall the app).
+Full description:
 
-## 4. Publish on Google Play
+```
+Diwakar Connect is the internal communication app of Diwakar Solar. It keeps office and site teams in touch in one place.
 
-1. Create a **Google Play Console** account at <https://play.google.com/console> (one-time US$25 fee).
-   Choose an **Organization** account: new *personal* accounts must first run a closed test
-   with at least 12 testers for 14 days before they can publish to production.
-2. **Create app**: name "Diwakar Connect", type *App*, *Free*.
-3. **Play App Signing**: accept it when you first upload. Google then re-signs the app with
-   its own key. Copy that key's SHA-256 fingerprint from **Test and release → Setup → App
-   signing** (the *App signing key certificate*) and add it to `ANDROID_SHA256_FINGERPRINTS`
-   in Cloudflare, comma-separated after your upload key's fingerprint:
+What you can do:
+• Chat one to one or in groups, with photos, videos, files and voice messages
+• Post in team channels for sites, projects and departments
+• Make audio and video calls, and share your screen
+• Schedule and join meetings
+• Mark attendance in the attendance channel, where your office uses it
+• Fill in work forms and read daily reports in the right channel
+• Send and answer approval requests
+• Find colleagues in the staff directory
 
-   ```
-   AB:CD:…:12,98:76:…:EF
-   ```
+You need a Diwakar Solar account to use this app. Accounts are created by the company, and there is no public sign-up. If you work with us and need access, ask your HR or IT team.
 
-   Deploy again. Without this, the app installed from the Play Store shows an address bar.
-4. **Store listing**:
-   - App icon: 512×512 — use `public/icons/icon-512.png`
-   - Feature graphic: 1024×500 (make one in Canva or similar)
-   - Phone screenshots: at least 2 (take them from the test app)
-   - Short and full description
-5. **App content** (all required before publishing):
-   - **Privacy policy URL** (required — host a privacy policy page and link it)
-   - **Data safety** form (the app collects name, email, messages, and uses camera/microphone for calls)
-   - **Content rating** questionnaire
-   - **Target audience** (adults / 18+)
-   - **App access**: because the app needs a sign-in, give reviewers a **test account**
-     (email and password of a working employee account with limited data)
-6. Upload the `.aab` to a release track and submit for review.
+The app has no ads.
+```
 
-### Team-only options (not public on the Play Store)
+Pictures: icon 512×512, feature graphic 1024×500, at least 2 phone screenshots
+(4 or more at 1080×1920 are better). Use example data, never real staff or customer data.
 
-- **Internal testing**: up to 100 testers added by email. No full review needed; fastest way to
-  get the app to staff. Testers install from an opt-in link.
-- **Private app (Managed Google Play)**: if the company uses Google Workspace, publish the app
-  privately to your organisation from the Play Console (**Advanced settings → Managed Google Play**).
-  Only your organisation's accounts can see and install it.
+## 5. App content answers
 
-## Updating the app
+| Section | Answer |
+| --- | --- |
+| Ads | No |
+| App access | Some or all functionality is restricted. Give a test account (see below) |
+| Content rating | Category *Social or communication*. Users can interact and share content: **Yes**. Shares users' location with others: **No**. Violence, sexual content, gambling, drugs: **No** |
+| Target audience | 18 and over |
+| News, government, financial features, health | No |
+| Advertising ID | Not used |
 
-- **Website changes need no new build.** Deploy the website as usual; the app shows the new
-  version immediately.
-- A **new build** is only needed to change the app's name, icon, package ID or other manifest
-  settings baked into the app. Build again in PWABuilder with **Use mine** for the signing key
-  (upload your saved `signing.keystore`), the **same package ID**, and a **higher version code**
-  (e.g. `2`), then upload the new `.aab` to the Play Console.
+**Test account for Google's reviewers.** Create it in **Admin → Users** with a strong
+password, as an ordinary member. Any member can see the staff directory (names,
+titles, work contact details), so Google's reviewers can too. Put the account only in a
+separate team with example messages, and deactivate it if you stop publishing. Text to give Google:
 
-## Notes
+```
+Company-only app. Sign in with the email and password above; there is no code or second step. To check reporting: hold a message and choose "Report message", or open a person's profile and choose Report or Block. To check calls: open a chat and tap the phone or camera icon.
+```
 
-- On the first call, Android asks for **camera and microphone** permission; staff must allow it
-  for calls to work.
-- With no connection the app shows a friendly offline page with a **Try again** button.
-- **iPhone**: there is no Play Store build. Staff open the site in **Safari → Share → Add to Home
-  Screen**, which installs it with its own icon and opens it full-screen.
+**Data safety**
+
+- Collects or shares required user data: **Yes**. Encrypted in transit: **Yes**.
+- Account creation: accounts are created outside the app, by the company.
+- Delete account URL: `https://connect.diwakarsolar.com/delete-account`
+- Everything below is **collected**, **not shared**, and used for *App functionality*
+  and, where marked, *Account management*.
+
+| Data type | Required? |
+| --- | --- |
+| Name, email address, user IDs (also Account management) | Required |
+| Phone number | Optional |
+| Other personal info (job title, department, work location, attendance) | Optional |
+| Photos, videos | Optional |
+| Voice or sound recordings (voice messages) | Optional |
+| Files and documents | Optional |
+| Other in-app messages | Optional |
+| App interactions (last active, read status, call history) | Required |
+
+Not collected: location, contacts, SMS, call logs, advertising ID, payment or health data.
+Live call audio, video and screen sharing is not stored.
+
+**Foreground service: media projection**
+
+```
+Used only when a person taps "Share screen" during a call or meeting and accepts Android's own screen-share prompt. The service keeps the share running, with a visible notification, while they switch to the app they want to show. It stops when they tap "Stop sharing screen" or leave the call. Without it, sharing would stop as soon as they left Diwakar Connect.
+```
+
+Google also asks for a video link (YouTube *Unlisted* works). Record 20 to 30 seconds with
+the test account: open a call, tap the share button, accept Android's prompt, switch to
+another app, show the notification, come back, stop sharing. Show no real chats.
+
+## 6. Release to everyone
+
+- **Personal** Play Console accounts created after 13 November 2023 must first run a
+  *closed* test with at least 12 testers who stay in for 14 days in a row, then apply
+  for production. Internal testing does not count.
+- **Organization** accounts can go to **Production** once the sections above are complete.
+- Country: India only is enough.
+- For staff only, with no public store page: **managed Google Play** can publish the
+  app privately to the company's own Google Workspace.
+
+## 7. Google's rules this app follows
+
+- Chat apps need reporting and blocking inside the app, also when only a company uses
+  them: *Report message*, *Report* and *Block* (administrators review at **Admin → Reports**).
+  Look at the reports regularly.
+- Target Android version: API 36 (needed since 31 August 2026).

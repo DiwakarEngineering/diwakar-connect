@@ -63,6 +63,8 @@ const INV_LINE = /^inv(?:erter)?[\s_.-]*0*(\d{1,3})\b\s*[:=\-–—>]*\s*([\d,]+
 function clean(line: string) {
   return line
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu, "")
+    // "____" is a blank in the format people copy; a number typed next to it still counts.
+    .replace(/_{2,}/g, " ")
     .replace(/^[\s*•·\-–—>]+/, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -402,6 +404,55 @@ export function fillFromReport(fields: PasteField[], current: PasteValues, repor
   }
 
   return { values, filled, notes, needsRefresh };
+}
+
+// ---------------------------------------------------------------------------
+// The format to copy
+// ---------------------------------------------------------------------------
+
+/**
+ * The report's format with blanks, made for the site and date chosen in the form (its own
+ * inverters), so someone new can copy it and fill it in. parseReport reads it back.
+ */
+export function reportFormat(fields: PasteField[], values: PasteValues): { text: string; weather: string[] } {
+  const inputs = fields.filter(isInput);
+  const choice = (re: RegExp) => inputs.find((f) => (f.type === "select" || f.type === "choice") && re.test(tag(f)));
+  const site = choice(/site|plant/);
+  const siteName = site?.options?.find((o) => o.value === values[site.id!])?.label ?? "____";
+  const dateField = inputs.find((f) => f.type === "date");
+  const iso = dateField ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(values[dateField.id!] ?? "")) : null;
+  const numbers = inputs.flatMap((f) => {
+    if (f.type !== "number" || /string/i.test(tag(f))) return [];
+    const m = /inv(?:erter)?[\s_.-]*0*(\d{1,3})(?!\d)/i.exec(`${f.label} ${f.id}`);
+    return m ? [Number(m[1])] : [];
+  });
+  const inverters = numbers.length ? [...new Set(numbers)].sort((a, b) => a - b) : [1, 2, 3];
+  const text = [
+    "📊 Daily Generation Report",
+    `📍 Plant: ____ MW | ${siteName}`,
+    `📅 Date: ${iso ? `${iso[3]}/${iso[2]}/${iso[1]}` : "DD/MM/YYYY"}`,
+    "🌤️ Weather:- ____",
+    "⚡ Generation Summary",
+    "",
+    "* Today:- ____ kWh",
+    "* MTD:- ____ kWh",
+    "",
+    ...inverters.map((n) => `INV- ${String(n).padStart(2, "0")}:- ____ kWh / ____ String`),
+    "",
+    "⚠️ Fault / Breakdown",
+    "",
+    "* Grid Failure:- No",
+    "* Plant Trip:- No",
+    "* Inverter Fault:- No",
+    "* String Issue:- No",
+    "",
+    "🧼 Module Cleaning Status",
+    "",
+    "* Cycle 1:- ____",
+    "* Cycle 2:- ____",
+    "* Completion: ____ %",
+  ].join("\n");
+  return { text, weather: (choice(/weather|sky/)?.options ?? []).map((o) => o.label) };
 }
 
 function round(n: number) {

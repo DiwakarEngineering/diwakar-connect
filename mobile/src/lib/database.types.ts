@@ -220,7 +220,9 @@ export type Database = {
           is_favorite: boolean;
           last_delivered_at: string | null;
           cleared_at: string | null;
+          /** Added by 20261123000100_chat_options.sql. */
           hidden_at?: string | null;
+          marked_unread?: boolean;
           updated_at: string;
         };
         Insert: never;
@@ -287,84 +289,6 @@ export type Database = {
           mime_type: string;
           size_bytes: number;
         };
-        Update: never;
-        Relationships: [];
-      };
-      approval_requests: {
-        Row: {
-          id: string;
-          conversation_id: string;
-          message_id: string | null;
-          requester_id: string | null;
-          kind: "general" | "bill" | "document";
-          title: string;
-          details: string | null;
-          amount: number | null;
-          tax_amount: number | null;
-          currency: string;
-          vendor: string | null;
-          bill_number: string | null;
-          bill_date: string | null;
-          project: string | null;
-          category: string | null;
-          due_at: string | null;
-          needs_approval: boolean;
-          status: "pending" | "approved" | "rejected" | "changes_requested" | "cancelled" | "shared";
-          decided_at: string | null;
-          created_at: string;
-          updated_at: string;
-        };
-        // Written only through create_approval_request / decide_approval / cancel_approval.
-        Insert: never;
-        Update: never;
-        Relationships: [];
-      };
-      approval_approvers: {
-        Row: {
-          request_id: string;
-          user_id: string;
-          decision: "pending" | "approved" | "rejected" | "changes_requested";
-          note: string | null;
-          decided_at: string | null;
-        };
-        Insert: never;
-        Update: never;
-        Relationships: [];
-      };
-      message_cards: {
-        Row: { message_id: string; conversation_id: string; webhook_id: string | null; source: string; payload: Json; card_key: string | null; created_at: string };
-        Insert: never;
-        Update: never;
-        Relationships: [];
-      };
-      call_history_hidden: {
-        Row: { user_id: string; call_id: string; hidden_at: string };
-        Insert: never;
-        Update: never;
-        Relationships: [];
-      };
-      polls: {
-        Row: {
-          id: string;
-          conversation_id: string;
-          message_id: string | null;
-          creator_id: string | null;
-          question: string;
-          allow_multiple: boolean;
-          anonymous: boolean;
-          closes_at: string | null;
-          closed_at: string | null;
-          vote_count: number;
-          created_at: string;
-          updated_at: string;
-        };
-        Insert: never;
-        Update: never;
-        Relationships: [];
-      };
-      poll_options: {
-        Row: { id: string; poll_id: string; position: number; label: string };
-        Insert: never;
         Update: never;
         Relationships: [];
       };
@@ -466,6 +390,92 @@ export type Database = {
         Update: { status?: Database["public"]["Enums"]["lobby_status"] };
         Relationships: [];
       };
+      approval_requests: {
+        Row: {
+          id: string;
+          conversation_id: string;
+          message_id: string | null;
+          requester_id: string | null;
+          kind: "general" | "bill" | "document";
+          title: string;
+          details: string | null;
+          amount: number | null;
+          tax_amount: number | null;
+          currency: string;
+          vendor: string | null;
+          bill_number: string | null;
+          bill_date: string | null;
+          project: string | null;
+          category: string | null;
+          due_at: string | null;
+          needs_approval: boolean;
+          status: "pending" | "approved" | "rejected" | "changes_requested" | "cancelled" | "shared";
+          decided_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        // Written only through create_approval_request / decide_approval / cancel_approval.
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      approval_approvers: {
+        Row: {
+          request_id: string;
+          user_id: string;
+          decision: "pending" | "approved" | "rejected" | "changes_requested";
+          note: string | null;
+          decided_at: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      message_cards: {
+        Row: {
+          message_id: string;
+          conversation_id: string;
+          webhook_id: string | null;
+          source: string;
+          payload: Json;
+          card_key: string | null;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      call_history_hidden: {
+        Row: { user_id: string; call_id: string; hidden_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      polls: {
+        Row: {
+          id: string;
+          conversation_id: string;
+          message_id: string | null;
+          creator_id: string | null;
+          question: string;
+          allow_multiple: boolean;
+          anonymous: boolean;
+          closes_at: string | null;
+          closed_at: string | null;
+          vote_count: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      poll_options: {
+        Row: { id: string; poll_id: string; position: number; label: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       notifications: {
         Row: {
           id: string;
@@ -517,18 +527,98 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
-      delete_call_history: { Args: { p_call_ids: string[] }; Returns: number };
+      is_admin: { Args: never; Returns: boolean };
+      is_owner: { Args: never; Returns: boolean };
+      can_create_teams: { Args: never; Returns: boolean };
+      can_manage_team: { Args: { p_team: string }; Returns: boolean };
+      can_access_conversation: { Args: { p_conversation: string }; Returns: boolean };
+      can_post_to_conversation: { Args: { p_conversation: string }; Returns: boolean };
+      // Service role only (execute is revoked from API roles).
+      user_can_access_conversation: { Args: { p_conversation: string; p_user: string }; Returns: boolean };
+      activate_my_account: { Args: never; Returns: Database["public"]["Enums"]["employment_status"] };
+      touch_last_seen: { Args: never; Returns: undefined };
+      get_or_create_direct_conversation: { Args: { p_other_user: string }; Returns: string };
+      create_group_conversation: { Args: { p_member_ids: string[]; p_title?: string | null }; Returns: string };
+      add_conversation_members: { Args: { p_conversation_id: string; p_member_ids: string[] }; Returns: number };
+      remove_conversation_member: { Args: { p_conversation_id: string; p_user_id: string }; Returns: undefined };
+      mark_conversation_read: { Args: { p_conversation_id: string }; Returns: undefined };
+      mark_conversation_unread: { Args: { p_conversation_id: string }; Returns: undefined };
+      hide_conversation: { Args: { p_conversation_id: string; p_hidden?: boolean }; Returns: undefined };
+      delete_conversation_for_me: { Args: { p_conversation_id: string }; Returns: undefined };
+      set_conversation_preferences: {
+        Args: {
+          p_conversation_id: string;
+          p_is_pinned?: boolean | null;
+          p_is_muted?: boolean | null;
+          p_is_favorite?: boolean | null;
+        };
+        Returns: undefined;
+      };
+      clear_conversation_history: { Args: { p_conversation_id: string }; Returns: string };
+      mark_all_notifications_read: { Args: never; Returns: number };
+      create_meeting: {
+        Args: {
+          p_title: string;
+          p_starts_at: string;
+          p_ends_at: string;
+          p_invitee_ids?: string[];
+          p_description?: string | null;
+          p_channel_id?: string | null;
+          p_allow_guests?: boolean;
+        };
+        Returns: string;
+      };
+      update_meeting: {
+        Args: {
+          p_meeting_id: string;
+          p_title: string;
+          p_starts_at: string;
+          p_ends_at: string;
+          p_description?: string | null;
+          p_allow_guests?: boolean;
+          p_add_invitee_ids?: string[];
+        };
+        Returns: undefined;
+      };
+      cancel_meeting: { Args: { p_meeting_id: string }; Returns: undefined };
       can_manage_webhooks: { Args: { p_conversation_id: string }; Returns: boolean };
+      create_incoming_webhook: { Args: { p_conversation_id: string; p_name: string }; Returns: { webhook_id: string; secret: string }[] };
+      list_incoming_webhooks: {
+        Args: { p_conversation_id: string };
+        Returns: { id: string; name: string; created_by: string | null; created_at: string; last_used_at: string | null; post_count: number; revoked_at: string | null }[];
+      };
+      revoke_incoming_webhook: { Args: { p_webhook_id: string }; Returns: undefined };
       delete_app_message: { Args: { p_message_id: string }; Returns: undefined };
-      clear_call_history: { Args: never; Returns: number };
+      post_incoming_webhook: { Args: { p_webhook_id: string; p_secret: string; p_body: string; p_card?: Json | null; p_key?: string | null }; Returns: string };
+      create_app_form: {
+        Args: { p_conversation_id: string; p_name: string; p_description: string | null; p_endpoint_url: string };
+        Returns: { form_id: string; secret: string }[];
+      };
       list_app_forms: {
         Args: { p_conversation_id: string };
         Returns: { id: string; name: string; description: string | null; endpoint_url: string | null; created_at: string; last_used_at: string | null; submit_count: number }[];
       };
-      /** Added by 20261214000100_form_entry_edits.sql. */
+      revoke_app_form: { Args: { p_form_id: string }; Returns: undefined };
+      app_form_target: {
+        Args: { p_form_id: string; p_user_id: string };
+        Returns: { conversation_id: string; form_name: string; endpoint_url: string; signing_secret: string; channel_name: string; team_name: string }[];
+      };
+      post_app_form_submission: {
+        Args: { p_form_id: string; p_user_id: string; p_body: string; p_card?: Json | null; p_mention_emails?: string[]; p_answers?: Json | null };
+        Returns: string;
+      };
+      /** Added by 20261214000100_form_entry_edits.sql (service role only). */
+      update_app_form_submission: {
+        Args: { p_message_id: string; p_user_id: string; p_body: string; p_card?: Json | null; p_mention_emails?: string[]; p_answers?: Json | null };
+        Returns: string;
+      };
       list_app_form_entries: {
         Args: { p_conversation_id: string };
         Returns: { message_id: string; form_id: string; edit_count: number; updated_at: string; updated_by: string | null }[];
+      };
+      get_app_form_entry: {
+        Args: { p_message_id: string };
+        Returns: { message_id: string; form_id: string; answers: Json; submitted_by: string | null; edit_count: number; updated_at: string; updated_by: string | null }[];
       };
       get_channel_attendance: { Args: { p_conversation_id: string; p_since?: string | null }; Returns: Json };
       get_attendance_settings: {
@@ -594,10 +684,8 @@ export type Database = {
       };
       resolve_report: { Args: { p_report_id: string; p_status: string; p_note?: string | null; p_remove_message?: boolean }; Returns: undefined };
       get_conversation_overview: { Args: { p_conversation: string }; Returns: Json };
-      get_app_form_entry: {
-        Args: { p_message_id: string };
-        Returns: { message_id: string; form_id: string; answers: Json; submitted_by: string | null; edit_count: number; updated_at: string; updated_by: string | null }[];
-      };
+      delete_call_history: { Args: { p_call_ids: string[] }; Returns: number };
+      clear_call_history: { Args: never; Returns: number };
       create_poll: {
         Args: { p_message_id: string; p_question: string; p_options: string[]; p_allow_multiple?: boolean; p_anonymous?: boolean; p_closes_at?: string | null };
         Returns: string;
@@ -608,60 +696,53 @@ export type Database = {
         Args: { p_poll_ids: string[] };
         Returns: { poll_id: string; option_id: string; votes: number; mine: boolean; voter_ids: string[] | null }[];
       };
-      is_admin: { Args: never; Returns: boolean };
-      is_owner: { Args: never; Returns: boolean };
-      can_create_teams: { Args: never; Returns: boolean };
-      can_manage_team: { Args: { p_team: string }; Returns: boolean };
-      can_access_conversation: { Args: { p_conversation: string }; Returns: boolean };
-      can_post_to_conversation: { Args: { p_conversation: string }; Returns: boolean };
-      // Service role only (execute is revoked from API roles).
-      user_can_access_conversation: { Args: { p_conversation: string; p_user: string }; Returns: boolean };
-      activate_my_account: { Args: never; Returns: Database["public"]["Enums"]["employment_status"] };
-      touch_last_seen: { Args: never; Returns: undefined };
-      get_or_create_direct_conversation: { Args: { p_other_user: string }; Returns: string };
-      create_group_conversation: { Args: { p_member_ids: string[]; p_title?: string | null }; Returns: string };
-      add_conversation_members: { Args: { p_conversation_id: string; p_member_ids: string[] }; Returns: number };
-      remove_conversation_member: { Args: { p_conversation_id: string; p_user_id: string }; Returns: undefined };
-      mark_conversation_read: { Args: { p_conversation_id: string }; Returns: undefined };
-      mark_conversation_unread: { Args: { p_conversation_id: string }; Returns: undefined };
-      hide_conversation: { Args: { p_conversation_id: string; p_hidden?: boolean }; Returns: undefined };
-      delete_conversation_for_me: { Args: { p_conversation_id: string }; Returns: undefined };
-      set_conversation_preferences: {
+
+      create_approval_request: {
         Args: {
-          p_conversation_id: string;
-          p_is_pinned?: boolean | null;
-          p_is_muted?: boolean | null;
-          p_is_favorite?: boolean | null;
-        };
-        Returns: undefined;
-      };
-      clear_conversation_history: { Args: { p_conversation_id: string }; Returns: string };
-      mark_all_notifications_read: { Args: never; Returns: number };
-      create_meeting: {
-        Args: {
+          p_message_id: string;
+          p_kind: "general" | "bill" | "document";
           p_title: string;
-          p_starts_at: string;
-          p_ends_at: string;
-          p_invitee_ids?: string[];
-          p_description?: string | null;
-          p_channel_id?: string | null;
-          p_allow_guests?: boolean;
+          p_approver_ids?: string[];
+          p_details?: string | null;
+          p_amount?: number | null;
+          p_tax_amount?: number | null;
+          p_vendor?: string | null;
+          p_bill_number?: string | null;
+          p_bill_date?: string | null;
+          p_project?: string | null;
+          p_category?: string | null;
+          p_due_at?: string | null;
         };
         Returns: string;
       };
-      update_meeting: {
-        Args: {
-          p_meeting_id: string;
-          p_title: string;
-          p_starts_at: string;
-          p_ends_at: string;
-          p_description?: string | null;
-          p_allow_guests?: boolean;
-          p_add_invitee_ids?: string[];
-        };
-        Returns: undefined;
+      decide_approval: { Args: { p_request_id: string; p_decision: "approved" | "rejected" | "changes_requested"; p_note?: string | null }; Returns: string };
+      cancel_approval: { Args: { p_request_id: string }; Returns: undefined };
+      list_my_approvals: {
+        Args: { p_scope?: "waiting" | "sent" | "bills" | "all"; p_limit?: number };
+        Returns: {
+          id: string;
+          conversation_id: string;
+          message_id: string | null;
+          requester_id: string | null;
+          kind: "general" | "bill" | "document";
+          title: string;
+          details: string | null;
+          amount: number | null;
+          tax_amount: number | null;
+          vendor: string | null;
+          bill_number: string | null;
+          bill_date: string | null;
+          project: string | null;
+          category: string | null;
+          due_at: string | null;
+          status: "pending" | "approved" | "rejected" | "changes_requested" | "cancelled" | "shared";
+          created_at: string;
+          decided_at: string | null;
+          my_decision: "pending" | "approved" | "rejected" | "changes_requested" | null;
+          approver_ids: string[];
+        }[];
       };
-      cancel_meeting: { Args: { p_meeting_id: string }; Returns: undefined };
+
       respond_to_meeting: { Args: { p_meeting_id: string; p_response: "accepted" | "tentative" | "declined" }; Returns: undefined };
       can_schedule_meetings: { Args: never; Returns: boolean };
       can_manage_meeting: { Args: { p_meeting: string }; Returns: boolean };
@@ -709,51 +790,6 @@ export type Database = {
       };
       pin_message: { Args: { p_message_id: string; p_pinned: boolean }; Returns: undefined };
       mark_conversations_delivered: { Args: never; Returns: undefined };
-      create_approval_request: {
-        Args: {
-          p_message_id: string;
-          p_kind: "general" | "bill" | "document";
-          p_title: string;
-          p_approver_ids?: string[];
-          p_details?: string | null;
-          p_amount?: number | null;
-          p_tax_amount?: number | null;
-          p_vendor?: string | null;
-          p_bill_number?: string | null;
-          p_bill_date?: string | null;
-          p_project?: string | null;
-          p_category?: string | null;
-          p_due_at?: string | null;
-        };
-        Returns: string;
-      };
-      decide_approval: { Args: { p_request_id: string; p_decision: "approved" | "rejected" | "changes_requested"; p_note?: string | null }; Returns: string };
-      cancel_approval: { Args: { p_request_id: string }; Returns: undefined };
-      list_my_approvals: {
-        Args: { p_scope?: "waiting" | "sent" | "bills" | "all"; p_limit?: number };
-        Returns: {
-          id: string;
-          conversation_id: string;
-          message_id: string | null;
-          requester_id: string | null;
-          kind: "general" | "bill" | "document";
-          title: string;
-          details: string | null;
-          amount: number | null;
-          tax_amount: number | null;
-          vendor: string | null;
-          bill_number: string | null;
-          bill_date: string | null;
-          project: string | null;
-          category: string | null;
-          due_at: string | null;
-          status: "pending" | "approved" | "rejected" | "changes_requested" | "cancelled" | "shared";
-          created_at: string;
-          decided_at: string | null;
-          my_decision: "pending" | "approved" | "rejected" | "changes_requested" | null;
-          approver_ids: string[];
-        }[];
-      };
       find_group_conversation: { Args: { p_member_ids: string[] }; Returns: string | null };
       get_message_receipts: {
         Args: { p_conversation_id: string };
