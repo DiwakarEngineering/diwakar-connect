@@ -153,6 +153,11 @@ Every input field can also have `required`, `help`, `width` (`full`, `half`,
   on **Date** (add a `notice` if that site already has an entry for that day).
 - **`values`**: answers to fill in, e.g. an existing entry being corrected.
 - Field ids: letters, digits, `_ . -`, up to 60 characters. Up to 150 fields.
+- **An empty `options` list**: when a required list is empty (say, no sites for
+  this person), the form doesn't open and the member is told which list is empty
+  and to ask for access in the Suite, with the email address Connect sent. An
+  optional empty list is left out. To give your own reason, answer with HTTP
+  422 and `{ "message": "..." }`; the member sees that text.
 
 Connect checks the shape strictly. If the answer doesn't match this format, the
 member sees "Diwakar Suite sent a form Connect can't read (…)", with the first

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Person } from "@/components/providers/people-provider";
 import { ErrorState, LoadingState } from "@/components/ui/states";
 import { MessageItem } from "./message-item";
@@ -18,7 +18,7 @@ type Props = {
   permissions: MessagePermissions;
   mentionCandidates: Person[];
   maxAttachmentMb: number;
-  disabledReason: string | null;
+  disabledReason: ReactNode;
   onClose: () => void;
   onSaveEdit: (m: Message, body: string) => Promise<boolean>;
   onDelete: (m: Message) => void;

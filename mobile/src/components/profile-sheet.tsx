@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { Alert, Linking, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
-import { Briefcase, Mail, MapPin, MessageSquare, Phone, Video } from "lucide-react-native";
+import { Ban, Briefcase, Flag, Mail, MapPin, MessageSquare, Phone, Video } from "lucide-react-native";
 import type { RpcRow } from "@/lib/database.types";
 import { relativeTime } from "@/lib/format";
+import { setPersonBlocked, useBlockedPeople } from "@/lib/safety";
 import { knownDirectChat, openChat } from "@/lib/open-chat";
 import { onSessionCacheCleared } from "@/lib/session-cache";
 import { friendlyError, supabase } from "@/lib/supabase";
@@ -13,6 +14,7 @@ import { usePeopleById } from "@/providers/people";
 import { usePresenceState } from "@/providers/presence";
 import { colors } from "@/theme";
 import { PresenceIcon } from "./presence-icon";
+import { ReportSheet } from "./report-sheet";
 import { Avatar } from "./ui";
 
 type Directory = RpcRow<"search_directory">;
@@ -40,6 +42,9 @@ export function ProfileSheet({ userId, onClose }: { userId: string; onClose: () 
   const [dir, setDir] = useState<Directory | null>(() => cache.get(userId) ?? null);
   const [busy, setBusy] = useState(false);
   const isMe = userId === me;
+  const blockedPeople = useBlockedPeople();
+  const isBlocked = !!blockedPeople?.includes(userId);
+  const [reporting, setReporting] = useState(false);
 
   useEffect(() => {
     if (!person) return;
@@ -66,6 +71,12 @@ export function ProfileSheet({ userId, onClose }: { userId: string; onClose: () 
 
   const name = person?.display_name ?? dir?.display_name ?? "Colleague";
   const title = person?.title ?? dir?.title;
+  const changeBlock = (on: boolean) => void setPersonBlocked(userId, on).catch((e: Error) => Alert.alert(on ? "Couldn't block" : "Couldn't unblock", e.message));
+  const askBlock = () =>
+    Alert.alert(`Block ${name}?`, "You won't be able to message or call each other one to one. They aren't told. Group chats and channels stay the same. You can unblock them here at any time.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Block", style: "destructive", onPress: () => changeBlock(true) },
+    ]);
   const status = presence.online ? presence.label : `Offline${person?.last_seen_at ? ` · last seen ${relativeTime(person.last_seen_at)}` : ""}`;
 
   return (
@@ -128,6 +139,19 @@ export function ProfileSheet({ userId, onClose }: { userId: string; onClose: () 
             </Pressable>
           </View>
         )}
+        {isMe || blockedPeople === null ? null : (
+          <View style={st.safety}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Report ${name}`} onPress={() => setReporting(true)} style={st.safetyButton}>
+              <Flag size={16} color={colors.ink600} />
+              <Text style={st.safetyText}>Report</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${isBlocked ? "Unblock" : "Block"} ${name}`} onPress={() => (isBlocked ? changeBlock(false) : askBlock())} style={st.safetyButton}>
+              <Ban size={16} color={isBlocked ? colors.ink600 : colors.danger600} />
+              <Text style={[st.safetyText, !isBlocked && { color: colors.danger600 }]}>{isBlocked ? "Unblock" : "Block"}</Text>
+            </Pressable>
+          </View>
+        )}
+        <ReportSheet target={reporting ? { kind: "person", id: userId, name } : null} onClose={() => setReporting(false)} />
       </View>
     </Modal>
   );
@@ -151,5 +175,8 @@ const st = StyleSheet.create({
   actions: { flexDirection: "row", gap: 10, paddingTop: 4 },
   chat: { flex: 1, height: 46, borderRadius: 12, backgroundColor: colors.brand600, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   chatText: { color: colors.white, fontSize: 16, fontWeight: "700" },
+  safety: { flexDirection: "row", gap: 10 },
+  safetyButton: { flex: 1, height: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.line, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  safetyText: { fontSize: 14, fontWeight: "600", color: colors.ink700 },
   icon: { width: 46, height: 46, borderRadius: 12, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
 });

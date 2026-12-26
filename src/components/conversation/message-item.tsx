@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { AlertCircle, Check, CheckCheck, Copy, CornerUpLeft, Forward, MessageSquareReply, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus, Trash2 } from "lucide-react";
+import { AlertCircle, Check, CheckCheck, Copy, CornerUpLeft, Flag, Forward, MessageSquareReply, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus, Trash2 } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Menu, type MenuItem } from "@/components/ui/menu";
 import type { Person } from "@/components/providers/people-provider";
@@ -51,6 +51,7 @@ export type MessageItemProps = {
   onRetry: (message: Message) => void;
   onDiscard: (message: Message) => void;
   onCopy: (message: Message) => void;
+  onReport?: (message: Message) => void;
 };
 
 function ReplyQuote({ parent, name }: { parent: Message | undefined; name: string | undefined }) {
@@ -192,6 +193,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
     }
     if (message.body) actions.push({ label: "Copy text", icon: <Copy className="h-4 w-4" />, onSelect: () => props.onCopy(message) });
     if (canEdit) actions.push({ label: "Edit", icon: <Pencil className="h-4 w-4" />, onSelect: () => setEditing(true) });
+    if (props.onReport && !isOwn && message.sender_id && message.kind === "user") actions.push({ label: "Report message", icon: <Flag className="h-4 w-4" />, onSelect: () => props.onReport?.(message) });
     if (canDelete) {
       actions.push({ type: "separator" });
       actions.push({

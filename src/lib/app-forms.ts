@@ -45,9 +45,9 @@ export const formFieldSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("date"), ...common, min: dateText.optional(), max: dateText.optional(), default: dateText.optional() }),
   z.object({ type: z.literal("time"), ...common, default: timeText.optional() }),
-  z.object({ type: z.literal("select"), ...common, placeholder: z.string().max(100).optional(), options: z.array(option).min(1).max(200), default: z.string().max(100).optional() }),
+  z.object({ type: z.literal("select"), ...common, placeholder: z.string().max(100).optional(), options: z.array(option).max(200), default: z.string().max(100).optional() }),
   /** A few buttons side by side, e.g. Yes / No. */
-  z.object({ type: z.literal("choice"), ...common, options: z.array(option).min(1).max(8), default: z.string().max(100).optional() }),
+  z.object({ type: z.literal("choice"), ...common, options: z.array(option).max(8), default: z.string().max(100).optional() }),
   /** One or more "from - to" times, e.g. grid outages in a day. */
   z.object({ type: z.literal("timeranges"), ...common, max: z.number().int().min(1).max(12).optional() }),
   /** A live total of number fields (display only, not sent). */
@@ -114,6 +114,16 @@ export function isVisible(field: FormField, values: FormValues): boolean {
   const v = values[field.showIf.field];
   const wanted = Array.isArray(field.showIf.equals) ? field.showIf.equals : [field.showIf.equals];
   return wanted.some((w) => String(w) === String(v ?? ""));
+}
+
+/**
+ * A list the member must choose from but that came empty (e.g. "Site" for someone who has
+ * no sites in Diwakar Suite): the form can't be filled, so they are told why instead.
+ */
+export function emptyRequiredList(def: FormDefinition, values: FormValues = {}): string | null {
+  const now = { ...values, ...def.values };
+  for (const f of def.fields) if ((f.type === "select" || f.type === "choice") && f.options.length === 0 && f.required && isVisible(f, now)) return f.label;
+  return null;
 }
 
 export function toNumber(v: FormValue | undefined): number | null {

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { enforceRateLimit, handler, parseJson, requireActiveUser } from "@/lib/api";
-import { formDefinitionSchema, formRequestSchema } from "@/lib/app-forms";
+import { ApiError, enforceRateLimit, handler, parseJson, requireActiveUser } from "@/lib/api";
+import { emptyRequiredList, formDefinitionSchema, formRequestSchema } from "@/lib/app-forms";
 import { callFormEndpoint, loadFormTarget } from "@/lib/app-forms.server";
+import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
 
@@ -19,5 +20,16 @@ export const POST = handler("forms.open", async (request: Request, ctx: { params
   const input = await parseJson(request, formRequestSchema);
   const target = await loadFormTarget(id, caller);
   const form = await callFormEndpoint(target, caller, "form.open", input.values ?? {}, formDefinitionSchema);
+  const empty = emptyRequiredList(form, input.values);
+  if (empty) {
+    logger.warn("forms.empty_list", { form: target.formId, field: empty });
+    // The Suite decides what each person may choose, by their email address.
+    throw new ApiError(
+      "upstream_error",
+      `Diwakar Suite has nothing under "${empty}" for your account${caller.user.email ? ` (${caller.user.email})` : ""}. Ask the Suite administrator to give this email access there, then try again.`,
+    );
+  }
+  // An optional list with nothing in it is left out.
+  form.fields = form.fields.filter((f) => !((f.type === "select" || f.type === "choice") && f.options.length === 0 && !f.required));
   return NextResponse.json({ form }, { headers: { "Cache-Control": "no-store" } });
 });

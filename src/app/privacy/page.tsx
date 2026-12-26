@@ -41,6 +41,14 @@ export default function PrivacyPage() {
               voice messages you send in chats and team channels, plus meetings you schedule.
             </>,
             <>
+              <strong>Attendance:</strong> if your office marks attendance in Connect, the time of your check-in and check-out
+              message, your status for the day (present, late, leave or absent) and any correction by HR.
+            </>,
+            <>
+              <strong>Reports and blocks:</strong> messages or people you report, with the reason and a copy of the message, and
+              the people you block.
+            </>,
+            <>
               <strong>Calls and meetings:</strong> who took part, when a call started and ended, and how long it lasted.
               Audio, video and screen sharing are sent live between participants and are <strong>not recorded or stored</strong>.
             </>,
@@ -82,6 +90,8 @@ export default function PrivacyPage() {
           items={[
             "To run messaging, calls, meetings, approvals and notifications.",
             "To show your profile and availability to colleagues so they can reach you.",
+            "To keep the attendance register, where the company uses it.",
+            "To review reported messages and people.",
             "To post work reports from Diwakar Suite, the company's operations system, into the right channels.",
             "To keep accounts secure, prevent misuse and investigate problems.",
             "To meet the company's legal and record-keeping obligations.",
@@ -95,7 +105,8 @@ export default function PrivacyPage() {
       <LegalSection id="share" title="Who can see it">
         <p>
           Messages and files are visible only to the members of the chat or channel they were shared in. Your profile is visible
-          to other signed-in members. Authorised administrators can manage accounts, moderate content and review the audit log
+          to other signed-in members. Your attendance is visible to the members of the attendance channel you mark it in, and the
+          register to HR and administrators. Reports are visible only to administrators. Authorised administrators can manage accounts, moderate content and review the audit log
           when needed for security or company policy.
         </p>
         <p>We use these service providers, who process data only on our behalf:</p>
@@ -137,6 +148,7 @@ export default function PrivacyPage() {
           items={[
             "You can see and change your profile, photo, availability and password in Settings at any time.",
             "You can delete messages you have sent.",
+            "You can report a message or a person, and block someone from messaging or calling you one to one.",
             <>
               You can ask for a copy of your data, a correction, or deletion of your account. See{" "}
               <Link href="/delete-account" className="font-medium text-brand-700 underline underline-offset-2">

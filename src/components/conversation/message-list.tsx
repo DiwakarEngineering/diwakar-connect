@@ -37,6 +37,7 @@ type Props = {
   onDelete: (m: Message) => void;
   onReact: (m: Message, emoji: string) => void;
   onCopy: (m: Message) => void;
+  onReport?: (m: Message) => void;
   onPin?: (m: Message, pinned: boolean) => void;
   onForward?: (m: Message) => void;
   /** A card shown instead of the message's text and files (e.g. an approval request). */
@@ -214,6 +215,7 @@ export function MessageList(props: Props) {
                 onRetry={onRetry}
                 onDiscard={onDiscard}
                 onCopy={props.onCopy}
+                onReport={props.onReport}
               />
             );
           });
