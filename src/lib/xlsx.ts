@@ -10,6 +10,7 @@ export type XlsxTable = {
   subtitle?: string;
   intro?: string;
   summary?: { label: string; value: string }[];
+  bands?: { label: string; title: string; range: string; items: { name: string; value: string }[] }[];
   columns: { header: string; align?: "left" | "right" | "center" }[];
   rows: string[][];
   tones?: Record<string, "good" | "warn" | "bad">;
@@ -129,7 +130,7 @@ function styles() {
     '<font><i/><sz val="9"/><color rgb="FF6B7486"/><name val="Calibri"/></font>',
   ];
   // fills: 0 none, 1 gray125 (required), 2 orange, 3 zebra, 4 good, 5 warn, 6 bad, 7 summary, 8-11 coloured rows
-  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>', fill("FFC84C0A"), fill("FFF6F7F9"), fill("FFECFBF1"), fill("FFFFF8E6"), fill("FFFEF1F1"), fill("FFFFF5ED"), fill("FFC6F2D6"), fill("FFFFEC99"), fill("FFFFD6D6"), fill("FFD2EFE9")];
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>', fill("FFC84C0A"), fill("FFF6F7F9"), fill("FFECFBF1"), fill("FFFFF8E6"), fill("FFFEF1F1"), fill("FFFFF5ED"), fill("FFDCF5E7"), fill("FFFFF5C9"), fill("FFFFE3E2"), fill("FFD2EFE9")];
   const xf = (font: number, fillId: number, borderId: number, h = "left", wrap = false) =>
     `<xf numFmtId="0" fontId="${font}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${h}" vertical="center"${wrap ? ' wrapText="1"' : ""}/></xf>`;
   const set = (h: string) => [
@@ -190,7 +191,8 @@ function sheet(t: XlsxTable) {
   if (t.summary?.length) {
     r++;
     rowsXml.push(`<row r="${r}"/>`);
-    for (const s of t.summary) {
+    const bands = (t.bands ?? []).map((b) => ({ label: b.label, value: `${b.title} (${b.range}): ${b.items.map((i) => `${i.name} ${i.value}`).join(", ") || "No sites"}` }));
+    for (const s of [...t.summary, ...bands]) {
       r++;
       rowsXml.push(`<row r="${r}">${cell(0, r, s.label, S.label)}${cell(1, r, s.value, S.value)}</row>`);
     }

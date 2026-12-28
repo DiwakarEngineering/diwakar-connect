@@ -16,11 +16,11 @@ const TONE = {
   bad: { bg: "#FEF1F1", fg: "#9F1F1F" },
 } as const;
 
-const ROW_TONE = { good: "#C6F2D6", warn: "#FFEC99", bad: "#FFD6D6", total: "#D2EFE9" } as const;
+const ROW_TONE = { good: "#DCF5E7", warn: "#FFF5C9", bad: "#FFE3E2", total: "#D2EFE9" } as const;
 const NAVY = "#153747";
 
 /** Split text into lines that fit the width (keeps the line breaks it already has). */
-function wrap(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
+export function wrap(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
   if (!text) return [""];
   const out: string[] = [];
   for (const para of text.split(/\r?\n/)) {

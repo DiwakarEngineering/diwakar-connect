@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import clsx from "clsx";
-import { Camera, ExternalLink, FileSpreadsheet, Table2 } from "lucide-react";
+import { Camera, ExternalLink, FileSpreadsheet, FileText, Table2 } from "lucide-react";
 import type { TableCard } from "@/lib/validation";
 import { useToast } from "@/components/ui/toast";
 
@@ -13,9 +13,9 @@ const TONES = {
 } as const;
 /** The all-sites daily report ("style": "report"): whole rows coloured, as in the O&M team's sheet. */
 const ROW_TONES = {
-  good: "bg-[#C6F2D6]",
-  warn: "bg-[#FFEC99]",
-  bad: "bg-[#FFD6D6]",
+  good: "bg-[#DCF5E7]",
+  warn: "bg-[#FFF5C9]",
+  bad: "bg-[#FFE3E2]",
   total: "bg-[#D2EFE9] font-bold",
 } as const;
 const PREVIEW_ROWS = 10;
@@ -36,6 +36,48 @@ function fileName(card: TableCard, ext: string) {
   }.${ext}`;
 }
 
+const BAND_TEXT = { good: "text-[#12613E]", warn: "text-[#755500]", bad: "text-[#972E35]" } as const;
+
+/** The top of the all-sites daily report: title and date, the day's figures, and the sites by colour band. */
+function ReportHead({ card }: { card: TableCard }) {
+  return (
+    <div className="space-y-2.5 px-3 pb-3 pt-3.5 text-[#153747]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+        <h3 className="text-lg font-bold leading-tight">{card.title}</h3>
+        <span className="text-sm font-bold">{card.subtitle}</span>
+      </div>
+      <p className="flex flex-wrap gap-y-0.5 text-xs">
+        {card.summary?.map((s, i) => (
+          <span key={s.label} className={clsx(i > 0 && "ml-3 border-l border-[#153747]/40 pl-3")}>
+            {s.label === "Sites" ? `${s.value} sites` : `${s.label} ${s.value}`}
+          </span>
+        ))}
+      </p>
+      <div className="grid gap-1.5 sm:grid-cols-3">
+        {card.bands?.map((b) => (
+          <section key={b.label} aria-label={`${b.label}: ${b.title}`} className={clsx("px-2.5 py-2 text-xs", ROW_TONES[b.tone])}>
+            <div className={clsx("flex items-baseline justify-between gap-2 font-bold", BAND_TEXT[b.tone])}>
+              <span>
+                {b.label} / {b.title} <span className="whitespace-nowrap">{b.range}</span>
+              </span>
+              <span className="tabular-nums">{String(b.items.length).padStart(2, "0")}</span>
+            </div>
+            <ul className="mt-1.5 space-y-0.5">
+              {b.items.length === 0 ? <li>No sites</li> : null}
+              {b.items.map((s) => (
+                <li key={s.name} className="flex justify-between gap-2">
+                  <span className="min-w-0 truncate">{s.name}</span>
+                  <span className={clsx("font-bold tabular-nums", BAND_TEXT[b.tone])}>{s.value}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** A table posted by another app (e.g. the daily Team Performance from Diwakar Suite), laid out like the sheet. */
 export function TableCardView({
   card,
@@ -48,7 +90,7 @@ export function TableCardView({
 }) {
   const { push } = useToast();
   const [all, setAll] = useState(false);
-  const [busy, setBusy] = useState<"excel" | "snapshot" | null>(null);
+  const [busy, setBusy] = useState<"excel" | "snapshot" | "pdf" | null>(null);
   const report = card.style === "report";
   const flagged = new Set((card.flags ?? []).map(([r, c]) => `${r}:${c}`));
   const rows = all || report ? card.rows : card.rows.slice(0, PREVIEW_ROWS);
@@ -92,7 +134,7 @@ export function TableCardView({
     try {
       const { tableSnapshot, downloadBlob, copyImage } =
         await import("@/lib/table-snapshot");
-      const blob = await tableSnapshot(card, note);
+      const blob = card.bands ? await (await import("@/lib/report-page")).reportPicture(card) : await tableSnapshot(card, note);
       downloadBlob(blob, fileName(card, "png"));
       const copied = await copyImage(blob);
       push({
@@ -113,6 +155,19 @@ export function TableCardView({
     }
   }
 
+  /** The daily report as a one-page PDF, in the O&M team's format. */
+  async function downloadPdf() {
+    setBusy("pdf");
+    try {
+      const [{ reportPdf }, { downloadBlob }] = await Promise.all([import("@/lib/report-page"), import("@/lib/table-snapshot")]);
+      downloadBlob(await reportPdf(card), fileName(card, "pdf"));
+    } catch (e) {
+      push({ tone: "error", title: "Couldn't make the PDF", description: e instanceof Error ? e.message : undefined });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // The note the app sent with the table (e.g. "Dear Team, please find below..."); not when it only repeats the title.
   const introText = intro?.trim();
   const showIntro =
@@ -128,6 +183,7 @@ export function TableCardView({
         </p>
       ) : null}
       <div className="mt-1 max-w-full overflow-hidden rounded-2xl border border-line bg-white shadow-card">
+        {card.bands ? <ReportHead card={card} /> : (
         <div className="flex items-start gap-3 border-b border-line bg-brand-50 px-3.5 py-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white">
             <Table2 className="h-4 w-4" aria-hidden="true" />
@@ -142,8 +198,9 @@ export function TableCardView({
             ) : null}
           </div>
         </div>
+        )}
 
-        {card.summary?.length ? (
+        {card.summary?.length && !card.bands ? (
           <dl className={clsx("grid grid-cols-2 gap-2 border-b border-line px-3.5 py-2.5", card.summary.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4")}>
             {card.summary.map((s) => (
               <div
@@ -164,8 +221,8 @@ export function TableCardView({
           </dl>
         ) : null}
 
-        <div className={clsx("overflow-auto", report ? "max-h-[640px]" : "max-h-[480px]")}>
-          <table className="w-max min-w-full border-collapse text-xs">
+        <div className={clsx("overflow-auto", card.bands ? "px-3" : report ? "max-h-[640px]" : "max-h-[480px]")}>
+          <table className={clsx("border-collapse", card.bands ? "w-full min-w-[760px] text-[11px] text-[#153747]" : "w-max min-w-full text-xs")}>
             <thead className="sticky top-0 z-[1]">
               <tr>
                 {card.columns.map((c, i) => (
@@ -173,8 +230,10 @@ export function TableCardView({
                     key={i}
                     scope="col"
                     className={clsx(
-                      "border px-2 py-1.5 font-semibold text-white",
-                      report ? "min-w-[64px] max-w-[110px] border-[#153747] bg-[#153747] align-middle leading-tight" : "whitespace-nowrap border-brand-700 bg-brand-600",
+                      "border py-1.5 font-semibold text-white",
+                      card.bands ? "px-1" : "px-2",
+                      report ? "max-w-[110px] border-[#153747] bg-[#153747] align-middle leading-tight" : "whitespace-nowrap border-brand-700 bg-brand-600",
+                      report && !card.bands && "min-w-[64px]",
                       ALIGN[align(i)],
                     )}
                   >
@@ -204,17 +263,21 @@ export function TableCardView({
                         <td
                           key={ci}
                           className={clsx(
-                            "border px-2",
-                            report ? "border-white/60 py-1.5" : "border-line py-1",
-                            flagged.has(`${ri}:${ci}`) ? "text-[#B93A05]" : "text-ink-800",
+                            card.bands ? "border-b-2 border-white px-1 py-2" : "border px-2",
+                            card.bands ? null : report ? "border-white/60 py-1.5" : "border-line py-1",
+                            flagged.has(`${ri}:${ci}`) ? "text-[#B94313]" : card.bands ? "text-[#153747]" : "text-ink-800",
                             card.columns[ci]?.bold && card.rowTones?.[ri] !== "total" && "font-semibold",
                             ALIGN[align(ci)],
                             ci === card.columns.length - 1 &&
                               card.columns.length > 3
-                              ? report
+                              ? card.bands
+                                ? "min-w-[155px] leading-snug"
+                                : report
                                 ? "min-w-[260px] max-w-[360px]"
                                 : "min-w-[180px] max-w-[320px]"
-                              : "whitespace-nowrap",
+                              : card.bands && ci === 1
+                                ? "leading-snug"
+                                : "whitespace-nowrap",
                             align(ci) === "right" && "tabular-nums",
                           )}
                         >
@@ -273,6 +336,18 @@ export function TableCardView({
             <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />{" "}
             {busy === "excel" ? "Preparing..." : "Excel"}
           </button>
+          {card.bands ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void downloadPdf()}
+              title="Download the report as a PDF"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-ink-600 hover:bg-ink-100 hover:text-ink-900 disabled:opacity-60"
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+              {busy === "pdf" ? "Preparing..." : "PDF"}
+            </button>
+          ) : null}
           {card.link ? (
             <a
               href={card.link.url}

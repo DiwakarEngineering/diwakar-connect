@@ -23,6 +23,8 @@ export type TableCard = {
   /** "report": coloured rows under a dark header, every row shown (the all-sites daily report). */
   style?: "report";
   rowTones?: ("good" | "warn" | "bad" | "total" | null)[];
+  /** Rows grouped by how they did, listed above the table (the all-sites daily report). */
+  bands?: { tone: "good" | "warn" | "bad"; label: string; title: string; range: string; items: { name: string; value: string }[] }[];
   /** Cells to check, as [row, column] from 0. */
   flags?: [number, number][];
   tones?: Record<string, "good" | "warn" | "bad">;
@@ -90,7 +92,8 @@ const TONE = {
   warn: { bg: "#FFF8E6", fg: "#92400E" },
   bad: { bg: "#FEF1F1", fg: "#9F1F1F" },
 } as const;
-const ROW_TONE = { good: "#C6F2D6", warn: "#FFEC99", bad: "#FFD6D6", total: "#D2EFE9" } as const;
+const ROW_TONE = { good: "#DCF5E7", warn: "#FFF5C9", bad: "#FFE3E2", total: "#D2EFE9" } as const;
+const BAND_TEXT = { good: "#12613E", warn: "#755500", bad: "#972E35" } as const;
 const PREVIEW = 10;
 
 /** The table as a card in the chat, laid out like the sheet: scroll sideways for more columns. */
@@ -151,7 +154,28 @@ export function TableCardView({
             ) : null}
           </View>
         </View>
-        {card.summary?.length ? (
+        {card.bands ? (
+          <View style={st.bands}>
+            <Text style={st.facts}>
+              {card.summary?.map((s) => (s.label === "Sites" ? `${s.value} sites` : `${s.label} ${s.value}`)).join("  |  ")}
+            </Text>
+            {card.bands.map((b) => (
+              <View key={b.label} style={[st.band, { backgroundColor: ROW_TONE[b.tone] }]}>
+                <View style={st.bandRow}>
+                  <Text style={[st.bandHead, { color: BAND_TEXT[b.tone] }]}>{`${b.label} / ${b.title}  ${b.range}`}</Text>
+                  <Text style={[st.bandHead, { flex: 0, color: BAND_TEXT[b.tone] }]}>{String(b.items.length).padStart(2, "0")}</Text>
+                </View>
+                {b.items.length === 0 ? <Text style={st.bandItem}>No sites</Text> : null}
+                {b.items.map((s) => (
+                  <View key={s.name} style={st.bandRow}>
+                    <Text style={st.bandItem} numberOfLines={1}>{s.name}</Text>
+                    <Text style={[st.bandHead, { flex: 0, color: BAND_TEXT[b.tone] }]}>{s.value}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : card.summary?.length ? (
           <View style={st.summary}>
             {card.summary.map((s) => (
               <View key={s.label} style={st.stat}>
@@ -313,6 +337,12 @@ const st = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.line,
   },
+  bands: { gap: 6, padding: 8 },
+  facts: { fontSize: 12, color: "#153747" },
+  band: { paddingHorizontal: 9, paddingVertical: 7, gap: 2 },
+  bandRow: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+  bandHead: { flex: 1, fontSize: 12, fontWeight: "700" },
+  bandItem: { flex: 1, fontSize: 12, color: "#153747" },
   stat: {
     flexBasis: "48%",
     flexGrow: 1,
