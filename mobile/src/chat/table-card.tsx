@@ -18,8 +18,13 @@ export type TableCard = {
   title: string;
   subtitle?: string;
   summary?: { label: string; value: string }[];
-  columns: { header: string; align?: "left" | "right" | "center" }[];
+  columns: { header: string; align?: "left" | "right" | "center"; bold?: boolean }[];
   rows: string[][];
+  /** "report": coloured rows under a dark header, every row shown (the all-sites daily report). */
+  style?: "report";
+  rowTones?: ("good" | "warn" | "bad" | "total" | null)[];
+  /** Cells to check, as [row, column] from 0. */
+  flags?: [number, number][];
   tones?: Record<string, "good" | "warn" | "bad">;
   footer?: string;
   link?: { label: string; url: string };
@@ -85,6 +90,7 @@ const TONE = {
   warn: { bg: "#FFF8E6", fg: "#92400E" },
   bad: { bg: "#FEF1F1", fg: "#9F1F1F" },
 } as const;
+const ROW_TONE = { good: "#C6F2D6", warn: "#FFEC99", bad: "#FFD6D6", total: "#D2EFE9" } as const;
 const PREVIEW = 10;
 
 /** The table as a card in the chat, laid out like the sheet: scroll sideways for more columns. */
@@ -99,13 +105,16 @@ export function TableCardView({
 }) {
   const { width } = useWindowDimensions();
   const [all, setAll] = useState(false);
-  const rows = all ? card.rows : card.rows.slice(0, PREVIEW);
+  const report = card.style === "report";
+  const flagged = useMemo(() => new Set((card.flags ?? []).map(([r, c]) => `${r}:${c}`)), [card]);
+  const rows = all || report ? card.rows : card.rows.slice(0, PREVIEW);
   // Column widths from the longest text (header or cell), within limits.
   const widths = useMemo(
     () =>
       card.columns.map((c, i) => {
         const longest = Math.max(
-          c.header.length,
+          // The report's headers wrap onto two lines.
+          card.style === "report" ? Math.max(...c.header.split(" ").map((w) => w.length)) + 1 : c.header.length,
           ...card.rows.map((r) => String(r[i] ?? "").length),
         );
         const last = i === card.columns.length - 1 && card.columns.length > 3;
@@ -166,8 +175,8 @@ export function TableCardView({
               {card.columns.map((c, i) => (
                 <Text
                   key={i}
-                  style={[st.th, { width: widths[i], textAlign: align(i) }]}
-                  numberOfLines={1}
+                  style={[st.th, { width: widths[i], textAlign: align(i) }, report && st.reportTh]}
+                  numberOfLines={report ? 3 : 1}
                 >
                   {c.header}
                 </Text>
@@ -178,12 +187,14 @@ export function TableCardView({
                 key={ri}
                 style={[
                   st.row,
-                  { backgroundColor: ri % 2 ? colors.canvas : colors.white },
+                  { backgroundColor: card.rowTones?.[ri] ? ROW_TONE[card.rowTones[ri]] : ri % 2 ? colors.canvas : colors.white },
                 ]}
               >
                 {card.columns.map((_, ci) => {
                   const v = String(r[ci] ?? "");
-                  const tone = card.tones?.[v];
+                  // In a coloured row the row says it already.
+                  const rowTone = card.rowTones?.[ri];
+                  const tone = rowTone ? undefined : card.tones?.[v];
                   return (
                     <View
                       key={ci}
@@ -213,7 +224,10 @@ export function TableCardView({
                           {v}
                         </Text>
                       ) : (
-                        <Text style={st.cell} numberOfLines={2}>
+                        <Text
+                          style={[st.cell, (rowTone === "total" || card.columns[ci]?.bold) && { fontWeight: "700" }, flagged.has(`${ri}:${ci}`) && { color: "#B93A05" }]}
+                          numberOfLines={report ? undefined : 2}
+                        >
                           {v}
                         </Text>
                       )}
@@ -226,10 +240,11 @@ export function TableCardView({
         </ScrollView>
         <View style={st.foot}>
           <Text style={st.footText}>
-            {card.rows.length} {card.rows.length === 1 ? "row" : "rows"} ·
-            scroll sideways for all columns
+            {report && card.footer
+              ? card.footer
+              : `${card.rows.length} ${card.rows.length === 1 ? "row" : "rows"} · scroll sideways for all columns`}
           </Text>
-          {card.rows.length > PREVIEW ? (
+          {card.rows.length > PREVIEW && !report ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => setAll((v) => !v)}
@@ -319,6 +334,7 @@ const st = StyleSheet.create({
     borderRightWidth: 1,
     borderRightColor: colors.brand700,
   },
+  reportTh: { backgroundColor: "#153747", borderRightColor: "#153747", textAlignVertical: "center" },
   td: {
     paddingHorizontal: 6,
     paddingVertical: 5,

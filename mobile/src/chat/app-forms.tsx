@@ -6,6 +6,7 @@ import { ChevronDown, ClipboardList, ClipboardPaste, Info, Plus, TriangleAlert, 
 import { config } from "@/lib/config";
 import { FormCache, isCompleteDate, keepTyped, onlyTyped, refreshKey } from "@/lib/form-cache";
 import { fillFromReport, parseReport, reportFormat, type FillResult, type ParsedReport } from "@/lib/report-paste";
+import { failureFields, reasonList, withUsualReason } from "@/lib/site-reasons";
 import { onSessionCacheCleared, reuseRows, useCachedState } from "@/lib/session-cache";
 import { supabase } from "@/lib/supabase";
 import { Button, IconButton } from "@/components/ui";
@@ -315,7 +316,10 @@ export function AppFormSheet({
   }, [form, def, values, pasteOpen, pasteText]);
 
   function change(field: InputField, value: FormValue, refreshNow: boolean) {
-    const next = { ...values, [field.id]: value };
+    const plain: FormValues = { ...values, [field.id]: value };
+    // Grid failure at this site: its usual reason is filled in, ready to change.
+    const next = withUsualReason(def?.fields ?? [], plain, field.id);
+    if (next !== plain) typed.current.add(failureFields(def!.fields)!.reasonId);
     setValues(next);
     setErrors((cur) => {
       if (!cur[field.id]) return cur;
@@ -408,7 +412,7 @@ export function AppFormSheet({
               {message ? <Text style={st.error}>{message}</Text> : null}
               <View style={[st.grid, refreshing && { opacity: 0.6 }]} pointerEvents={refreshing ? "none" : "auto"}>
                 {def.fields.map((f, i) =>
-                  isVisible(f, values) ? <FieldView key={(f.id ?? "") + i} field={f} values={values} error={isInput(f) ? errors[f.id] : undefined} onChange={change} /> : null,
+                  isVisible(f, values) ? <FieldView key={(f.id ?? "") + i} field={f} values={values} reasons={isInput(f) ? reasonList(def.fields, values, f.id) : null} error={isInput(f) ? errors[f.id] : undefined} onChange={change} /> : null,
                 )}
               </View>
             </ScrollView>
@@ -554,7 +558,7 @@ function Label({ field, text }: { field: { required?: boolean; help?: string }; 
   );
 }
 
-function FieldView({ field: f, values, error, onChange }: { field: FormField; values: FormValues; error?: string; onChange: (field: InputField, value: FormValue, refreshNow: boolean) => void }) {
+function FieldView({ field: f, values, reasons, error, onChange }: { field: FormField; values: FormValues; reasons?: string[] | null; error?: string; onChange: (field: InputField, value: FormValue, refreshNow: boolean) => void }) {
   const [open, setOpen] = useState(false);
 
   if (f.type === "section") {
@@ -715,6 +719,32 @@ function FieldView({ field: f, values, error, onChange }: { field: FormField; va
         style={[st.input, f.type === "textarea" && st.textarea, error ? st.inputError : null]}
       />
       {errorText}
+      {reasons ? (
+        <>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((o) => !o)} style={[st.input, st.select]}>
+            <Text style={st.selectText}>Choose a reason</Text>
+            <ChevronDown size={18} color={colors.ink500} />
+          </Pressable>
+          {open ? (
+            <View style={st.options}>
+              {reasons.map((r) => (
+                <Pressable
+                  key={r}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: r === text }}
+                  onPress={() => {
+                    setOpen(false);
+                    onChange(f, r, true);
+                  }}
+                  style={({ pressed }) => [st.option, (pressed || r === text) && { backgroundColor: colors.brand50 }]}
+                >
+                  <Text style={[st.optionText, r === text && { color: colors.brand800, fontWeight: "700" }]}>{r}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+        </>
+      ) : null}
     </View>
   );
 }

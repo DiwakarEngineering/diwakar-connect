@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { ApiError, enforceRateLimit, handler, parseJson, requireActiveUser, requireServiceClient } from "@/lib/api";
 import { formRequestSchema, formSubmitResultSchema } from "@/lib/app-forms";
 import { callFormEndpoint, loadEntryForEdit, loadFormTarget } from "@/lib/app-forms.server";
 import { logger } from "@/lib/logger";
+import { recordForSiteReport } from "@/lib/site-report.server";
 
 export const dynamic = "force-dynamic";
 
@@ -60,5 +61,7 @@ export const POST = handler("forms.submit", async (request: Request, ctx: { para
     throw new ApiError("server_error", "Saved in Diwakar Suite, but Connect couldn't post it in the channel.");
   }
   logger.info(entry ? "forms.entry_corrected" : "forms.submitted", { form: target.formId, card: !!result.card });
+  // The all-sites daily report: posted once every site is in, updated by corrections.
+  if (data) after(() => recordForSiteReport(target, caller, values, data, `${result.card?.title ?? ""} ${result.text ?? ""}`));
   return NextResponse.json({ ok: true, messageId: data, edited: !!entry, message: result.message ?? null });
 });

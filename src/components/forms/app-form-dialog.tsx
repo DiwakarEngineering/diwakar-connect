@@ -25,6 +25,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { isCompleteDate, keepTyped, onlyTyped, refreshKey } from "@/lib/form-cache";
 import { onSessionCacheCleared } from "@/lib/session-cache";
 import { fillFromReport, parseReport, reportFormat, type FillResult, type ParsedReport } from "@/lib/report-paste";
+import { failureFields, reasonList, withUsualReason } from "@/lib/site-reasons";
 import { useToast } from "@/components/ui/toast";
 import { FormApiError, formCache, submitForm, type ChannelForm } from "./use-channel-forms";
 
@@ -274,7 +275,10 @@ export function AppFormDialog({
   }, [message, errors]);
 
   function change(field: InputField, value: FormValue, refreshNow: boolean) {
-    const next = { ...values, [field.id]: value };
+    const plain: FormValues = { ...values, [field.id]: value };
+    // Grid failure at this site: its usual reason is filled in, ready to change.
+    const next = withUsualReason(def?.fields ?? [], plain, field.id);
+    if (next !== plain) typed.current.add(failureFields(def!.fields)!.reasonId);
     setValues(next);
     if (errors[field.id]) setErrors(({ [field.id]: _, ...rest }) => rest);
     dirty.current = true;
@@ -398,7 +402,7 @@ export function AppFormDialog({
           <FormError message={message} />
           <div className={clsx("grid grid-cols-12 gap-x-3 gap-y-3 transition-opacity", refreshing && "pointer-events-none opacity-60 duration-200")} aria-busy={refreshing}>
             {def.fields.map((f, i) =>
-              isVisible(f, values) ? <FieldView key={(f.id ?? "") + i} field={f} values={values} error={isInput(f) ? errors[f.id] : undefined} onChange={change} /> : null,
+              isVisible(f, values) ? <FieldView key={(f.id ?? "") + i} field={f} values={values} reasons={isInput(f) ? reasonList(def.fields, values, f.id) : null} error={isInput(f) ? errors[f.id] : undefined} onChange={change} /> : null,
             )}
           </div>
           {/* Lets Enter submit from a single-line box. */}
@@ -412,11 +416,14 @@ export function AppFormDialog({
 function FieldView({
   field: f,
   values,
+  reasons,
   error,
   onChange,
 }: {
   field: FormField;
   values: FormValues;
+  /** The usual outage reasons for the chosen site, for the reason box. */
+  reasons?: string[] | null;
   error?: string;
   onChange: (field: InputField, value: FormValue, refreshNow: boolean) => void;
 }) {
@@ -508,7 +515,7 @@ function FieldView({
     );
   }
 
-  return (
+  const box = (
     <Field label={label} hint={f.help} error={error} optional={!f.required} className={width}>
       {f.type === "textarea" ? (
         <Textarea rows={3} value={text} placeholder={f.placeholder} maxLength={f.maxLength ?? 4000} onChange={(e) => onChange(f, e.target.value, false)} onBlur={() => onChange(f, text, true)} />
@@ -543,6 +550,20 @@ function FieldView({
         <Input type="text" value={text} placeholder={f.placeholder} maxLength={f.maxLength ?? 4000} onChange={(e) => onChange(f, e.target.value, false)} onBlur={() => onChange(f, text, true)} />
       )}
     </Field>
+  );
+  if (!reasons) return box;
+  return (
+    <div className={clsx(width, "space-y-2")}>
+      {box}
+      <Select aria-label="Choose a reason" value={reasons.includes(text) ? text : ""} onChange={(e) => e.target.value && onChange(f, e.target.value, true)}>
+        <option value="">{text ? "Own words (choose a usual reason instead)" : "Choose a reason"}</option>
+        {reasons.map((r) => (
+          <option key={r} value={r}>
+            {r}
+          </option>
+        ))}
+      </Select>
+    </div>
   );
 }
 

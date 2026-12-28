@@ -13,6 +13,8 @@ export type XlsxTable = {
   columns: { header: string; align?: "left" | "right" | "center" }[];
   rows: string[][];
   tones?: Record<string, "good" | "warn" | "bad">;
+  /** The whole row's colour (the all-sites daily report). */
+  rowTones?: ("good" | "warn" | "bad" | "total" | null)[];
   footer?: string;
 };
 
@@ -107,8 +109,8 @@ function colName(i: number) {
 }
 
 // Style indexes (cellXfs order below).
-const S = { normal: 0, title: 1, subtitle: 2, header: 3, cell: 4, cellAlt: 5, good: 6, warn: 7, bad: 8, label: 9, value: 10, note: 11 } as const;
-const ALIGN_OFFSET = { left: 0, center: 12, right: 24 } as const; // cell styles repeated per alignment
+const S = { normal: 0, title: 1, subtitle: 2, header: 3, cell: 4, cellAlt: 5, good: 6, warn: 7, bad: 8, label: 9, value: 10, note: 11, rowGood: 12, rowWarn: 13, rowBad: 14, rowTotal: 15 } as const;
+const ALIGN_OFFSET = { left: 0, center: 16, right: 32 } as const; // cell styles repeated per alignment
 
 function styles() {
   const border = '<border><left style="thin"><color rgb="FFE3E7EE"/></left><right style="thin"><color rgb="FFE3E7EE"/></right><top style="thin"><color rgb="FFE3E7EE"/></top><bottom style="thin"><color rgb="FFE3E7EE"/></bottom><diagonal/></border>';
@@ -126,8 +128,8 @@ function styles() {
     '<font><b/><sz val="11"/><color rgb="FF1F2633"/><name val="Calibri"/></font>',
     '<font><i/><sz val="9"/><color rgb="FF6B7486"/><name val="Calibri"/></font>',
   ];
-  // fills: 0 none, 1 gray125 (required), 2 orange, 3 zebra, 4 good, 5 warn, 6 bad, 7 summary
-  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>', fill("FFC84C0A"), fill("FFF6F7F9"), fill("FFECFBF1"), fill("FFFFF8E6"), fill("FFFEF1F1"), fill("FFFFF5ED")];
+  // fills: 0 none, 1 gray125 (required), 2 orange, 3 zebra, 4 good, 5 warn, 6 bad, 7 summary, 8-11 coloured rows
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>', fill("FFC84C0A"), fill("FFF6F7F9"), fill("FFECFBF1"), fill("FFFFF8E6"), fill("FFFEF1F1"), fill("FFFFF5ED"), fill("FFC6F2D6"), fill("FFFFEC99"), fill("FFFFD6D6"), fill("FFD2EFE9")];
   const xf = (font: number, fillId: number, borderId: number, h = "left", wrap = false) =>
     `<xf numFmtId="0" fontId="${font}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${h}" vertical="center"${wrap ? ' wrapText="1"' : ""}/></xf>`;
   const set = (h: string) => [
@@ -143,6 +145,10 @@ function styles() {
     xf(2, 7, 1, "left"),
     xf(7, 7, 1, "left"),
     xf(8, 0, 0, "left"),
+    xf(0, 8, 1, h, true),
+    xf(0, 9, 1, h, true),
+    xf(0, 10, 1, h, true),
+    xf(7, 11, 1, h),
   ];
   const xfs = [...set("left"), ...set("center"), ...set("right")];
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -157,6 +163,8 @@ function styles() {
 }
 
 const NUMERIC = /^-?\d+(\.\d+)?$/;
+/** "8,557.00" as a number that Excel can add up. */
+const GROUPED = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/;
 
 function sheet(t: XlsxTable) {
   const rowsXml: string[] = [];
@@ -166,6 +174,7 @@ function sheet(t: XlsxTable) {
   const cell = (c: number, row: number, v: string, s: number) => {
     const ref = `${colName(c)}${row}`;
     if (v === "") return `<c r="${ref}" s="${s}"/>`;
+    if (t.rowTones && GROUPED.test(v)) return `<c r="${ref}" s="${s}"><v>${v.replace(/,/g, "")}</v></c>`;
     if (NUMERIC.test(v) && v.length < 15) return `<c r="${ref}" s="${s}"><v>${v}</v></c>`;
     return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
   };
@@ -196,8 +205,9 @@ function sheet(t: XlsxTable) {
     r++;
     const cells = t.columns.map((c, i) => {
       const v = String(row[i] ?? "");
+      const rowTone = t.rowTones?.[ri];
       const tone = t.tones?.[v];
-      const base = tone ? S[tone] : ri % 2 ? S.cellAlt : S.cell;
+      const base = rowTone ? { good: S.rowGood, warn: S.rowWarn, bad: S.rowBad, total: S.rowTotal }[rowTone] : tone ? S[tone] : ri % 2 ? S.cellAlt : S.cell;
       return cell(i, r, v, base + ALIGN_OFFSET[c.align ?? "left"]);
     });
     rowsXml.push(`<row r="${r}">${cells.join("")}</row>`);
