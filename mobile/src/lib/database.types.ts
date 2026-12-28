@@ -637,6 +637,11 @@ export type Database = {
           checkout_until: string;
           work_days: number[];
           holidays: string[];
+          /** Added by 20261229000100_attendance_notices.sql. */
+          office_start?: string;
+          office_end?: string;
+          short_minutes?: number;
+          short_per_month?: number;
           updated_by: string | null;
           created_at: string;
           updated_at: string;
@@ -654,9 +659,14 @@ export type Database = {
           p_checkout_until: string;
           p_work_days: number[];
           p_holidays: string[];
+          p_office_start?: string;
+          p_office_end?: string;
+          p_short_minutes?: number;
+          p_short_per_month?: number;
         };
         Returns: undefined;
       };
+      cancel_attendance_notice: { Args: { p_notice_id: string }; Returns: undefined };
       attendance_register: { Args: { p_conversation_id: string; p_from: string; p_to: string }; Returns: Json };
       correct_attendance: { Args: { p_conversation_id: string; p_user_id: string; p_day: string; p_status: string; p_note: string }; Returns: undefined };
       block_user: { Args: { p_user_id: string }; Returns: undefined };

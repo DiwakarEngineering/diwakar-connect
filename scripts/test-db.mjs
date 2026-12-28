@@ -1476,6 +1476,143 @@ async function main() {
       assert(b.status === "leave" && b.check_in_status === "late", JSON.stringify(b));
     });
 
+    const read = async (text, today = "2026-12-28") => (await rows("select public.parse_attendance_notice($1, $2) as n", [text, today]))[0].n;
+    await check("notice messages: the app's own and the same thing typed by hand; other messages are left alone", async () => {
+      const is = async (text, want, today) => {
+        const n = await read(text, today);
+        const got = n === null ? null : n.error ? "error" : [n.kind, n.day, n.day_to === n.day ? "" : n.day_to, n.at?.slice(0, 5) ?? "", n.half ?? "", n.reason ?? ""].join("|").replace(/\|+$/, "");
+        assert(got === want, `${text}: ${got} instead of ${want} ${n?.error ?? ""}`);
+      };
+      await is("Coming late on 29 Dec 2026. I will reach the office at 12:00 PM. Reason: Doctor visit at 9", "late_in|2026-12-29||12:00||Doctor visit at 9");
+      await is("Leaving early on 2 Jan 2027. I will leave the office at 5:30 PM.", "early_out|2027-01-02||17:30");
+      await is("Half day on 29 Dec 2026, first half off. Reason: Bank work", "half_day|2026-12-29|||first|Bank work");
+      await is("Half day on 29 Dec 2026, second half off.", "half_day|2026-12-29|||second");
+      await is("Leave on 29 Dec 2026. Reason: Family function", "leave|2026-12-29||||Family function");
+      await is("Leave from 29 Dec 2026 to 31 Dec 2026.", "leave|2026-12-29|2026-12-31");
+      await is("i will come to office at 12", "late_in|2026-12-28||12:00");
+      await is("I will leave early at 5", "early_out|2026-12-28||17:00");
+      await is("Good morning sir, I will come late tomorrow at 11.30", "late_in|2026-12-29||11:30");
+      await is("Tomorrow I will be on leave\nReason - fever", "leave|2026-12-29||||fever");
+      await is("I’ll be leaving early today at 5:15 pm", "early_out|2026-12-28||17:15");
+      await is("on leave from 29th to 31st december", "leave|2026-12-29|2026-12-31");
+      await is("Leave on 2 Jan", "leave|2027-01-02");
+      await is("Leave from 30/12/2026 to 02-01-27", "leave|2026-12-30|2027-01-02");
+      for (const text of ["I am coming late due to traffic", "Half day today", "Leave from 31 Feb 2027 to 2 Mar 2027", "on leave for 3 days from 29 Dec", "Leave on 29 and 31 Dec", "Coming late at 45"]) await is(text, "error");
+      for (const text of ["Present", "Good morning, reached office", "Leaving for the day", "Leave the file on my desk", "Leave policy for 2027 is attached", "I left early yesterday", "Going to Bhojusar site", "Reached at 10", "He is on leave today", "Is the office open at 12?", ""]) await is(text, null);
+    });
+
+    // A notice sent at a chosen India time, the way the message trigger records it.
+    const notice = async (user, at, text) => {
+      const m = randomUUID();
+      await db.query("alter table public.messages disable trigger messages_mark_attendance");
+      await db.query("insert into public.messages (id, conversation_id, sender_id, body) values ($1, $2, $3, $4)", [m, conv, user, text]);
+      await db.query("alter table public.messages enable trigger messages_mark_attendance");
+      return (await rows("select public.record_attendance_notice($1, $2, $3, $4, ($5::timestamp at time zone 'Asia/Kolkata')) as r", [conv, user, m, text, at]))[0].r;
+    };
+    const lastTold = async (user) => (await rows("select body from public.notifications where user_id = $1 and conversation_id = $2 and kind = 'system' order by created_at desc, id limit 1", [user, conv]))[0].body;
+    const active = async (user, day) => (await rows("select kind, at_time::text as at, half, reason from public.attendance_notices where user_id = $1 and day = $2 and cancelled_at is null order by kind", [user, day]));
+    const clear = async () => { await db.query("delete from public.attendance_notices"); await db.query("delete from public.attendance_records"); await db.query("delete from public.notifications where conversation_id = $1", [conv]); };
+
+    await check("coming late: the notice isn't a check-in, and arriving by the time given is Present", async () => {
+      await clear();
+      await save(manager);
+      assert((await notice(alice, "2027-02-01 09:30", "I will come to office at 12")) === "late_in", "recorded");
+      assert(!(await record(alice, "2027-02-01")), "the notice marked attendance");
+      assert((await mark(alice, "2027-02-01 10:30:00")) === "too_early", "a message from the way counted");
+      assert((await mark(alice, "2027-02-01 12:15:30")) === "present", "12:15 has the usual grace");
+      assert((await notice(alice, "2027-02-01 12:20", "Coming late today at 12 PM")) === "refused", "already at work");
+      assert((await notice(bob, "2027-02-01 09:30", "Coming late today at 11 AM")) === "late_in", "bob");
+      assert((await mark(bob, "2027-02-01 11:16:00")) === "late", "after the grace it is late");
+      assert((await mark(bob, "2027-02-02 11:16:00")) === "too_late", "only on that day");
+    });
+
+    await check("leaving early: check-out opens at that time; a notice sent while leaving is the check-out", async () => {
+      await mark(alice, "2027-02-02 10:00:00");
+      assert((await notice(alice, "2027-02-02 15:00", "I will leave early at 5")) === "early_out", "recorded");
+      assert((await mark(alice, "2027-02-02 16:40:00")) === "already", "too soon");
+      assert((await mark(alice, "2027-02-02 17:02:00")) === "checked_out", "5:02 PM");
+      await mark(bob, "2027-02-03 10:00:00");
+      assert((await notice(bob, "2027-02-03 17:05", "I am leaving early at 5 pm")) === "early_out", "recorded");
+      assert((await record(bob, "2027-02-03")).check_out_at, "not checked out");
+    });
+
+    await check("late and early together: 4 a month, 2 hours each; what doesn't count is told to the sender only", async () => {
+      await clear();
+      const before = await told(bob);
+      const refused = async (at, text, why) => {
+        assert((await notice(alice, at, text)) === "refused", `${text} was counted`);
+        assert(why.test(await lastTold(alice)), `${text}: ${await lastTold(alice)}`);
+      };
+      await refused("2027-02-01 09:00", "Coming late today at 12:30 PM", /up to 12:00 PM/);
+      await refused("2027-02-01 09:00", "Leaving early today at 4 PM", /from 5:00 PM/);
+      await refused("2027-02-01 09:00", "Coming late today at 10 AM", /isn't late/);
+      await refused("2027-02-01 13:00", "Coming late today at 12 PM", /has passed/);
+      await refused("2027-02-02 09:00", "Coming late on 1 Feb 2027 at 12 PM", /day is over/);
+      await refused("2027-02-01 09:00", "Coming late on 7 Feb 2027 at 12 PM", /closed on that day/);
+      assert((await notice(alice, "2027-02-01 09:00", "I will leave at 7")) === null, "7 PM is the end of the day");
+      assert((await notice(alice, "2027-02-01 09:00", "Coming late on 1 Feb 2027 at 11 AM")) === "late_in", "1");
+      assert((await notice(alice, "2027-02-01 09:05", "Coming late on 1 Feb 2027 at 12 PM")) === "late_in", "a new time replaces the old one");
+      assert((await notice(alice, "2027-02-01 09:10", "Leaving early on 1 Feb 2027 at 5 PM")) === "early_out", "2");
+      assert((await active(alice, "2027-02-01")).map((n) => n.kind + n.at).join() === "early_out17:00:00,late_in12:00:00", JSON.stringify(await active(alice, "2027-02-01")));
+      assert((await notice(alice, "2027-02-01 09:10", "Coming late on 3 Feb 2027 at 12 PM")) === "late_in", "3");
+      assert((await notice(alice, "2027-02-01 09:10", "Leaving early on 4 Feb 2027 at 5 PM")) === "early_out", "4");
+      await refused("2027-02-01 09:10", "Coming late on 5 Feb 2027 at 12 PM", /all 4 late or early times in February/);
+      assert((await notice(alice, "2027-02-01 09:10", "Coming late on 4 Feb 2027 at 11 AM")) === "refused", "a fifth on a day with one");
+      assert((await notice(alice, "2027-02-01 09:10", "Coming late on 1 Mar 2027 at 11 AM")) === "late_in", "a new month starts again");
+      assert((await told(bob)) === before, "someone else was told");
+    });
+
+    await check("half day and leave mark the register at once; leave skips days off", async () => {
+      await clear();
+      assert((await notice(alice, "2027-02-03 09:00", "Half day today, first half off. Reason: Bank")) === "half_day", "half day");
+      assert((await record(alice, "2027-02-03")).status === "half_day", "not in the register");
+      assert((await mark(alice, "2027-02-03 10:00:00")) === "too_early", "the first half is off");
+      assert((await mark(alice, "2027-02-03 14:35:00")) === "present", "arrived at 2:35 PM");
+      const r = await record(alice, "2027-02-03");
+      assert(r.status === "half_day" && r.check_in_at, JSON.stringify(r));
+      await mark(bob, "2027-02-03 10:00:00");
+      assert((await notice(bob, "2027-02-03 11:00", "Half day today, second half off")) === "half_day", "bob");
+      assert((await record(bob, "2027-02-03")).status === "half_day" && (await mark(bob, "2027-02-03 14:31:00")) === "checked_out", "bob leaves at 2:31 PM");
+      // Friday to Tuesday, with a Sunday between
+      assert((await notice(alice, "2027-02-03 15:00", "Leave from 5 Feb 2027 to 9 Feb 2027. Reason: Wedding")) === "leave", "leave");
+      const days = (await rows("select day::text as d from public.attendance_records where user_id = $1 and status = 'leave' order by day", [alice])).map((x) => x.d.slice(8)).join();
+      assert(days === "05,06,08,09", days);
+      assert((await mark(alice, "2027-02-05 10:00:00")) === "already", "a message on leave marked attendance");
+      assert((await notice(alice, "2027-02-03 15:05", "Leaving early on 9 Feb 2027 at 5 PM")) === "early_out" && !(await record(alice, "2027-02-09")), "the newest notice counts");
+      await as(manager, ({ q }) => q("select public.correct_attendance($1, $2, (now() at time zone 'Asia/Kolkata')::date, 'half_day', 'x')", [conv, bob]));
+    });
+
+    await check("a real notice shows for its sender and in the register, can be cancelled in time, and HR can remove it", async () => {
+      await clear();
+      await db.query("update public.attendance_settings set checkin_from = '00:00', present_until = '00:01', late_until = '00:02', checkout_enabled = false, work_days = '{1,2,3,4,5,6,7}', holidays = '{}' where conversation_id = $1", [conv]);
+      const day = (await rows("select to_char(now() at time zone 'Asia/Kolkata' + interval '1 day', 'FMDD Mon YYYY') as d, ((now() at time zone 'Asia/Kolkata')::date + 1)::text as iso, ((now() at time zone 'Asia/Kolkata')::date + 2)::text as next"))[0];
+      const mine = async (user) => (await as(user, ({ one }) => one("select public.get_channel_attendance($1) as a", [conv]))).a;
+      const cancel = (user, id) => as(user, ({ q }) => q("select public.cancel_attendance_notice($1)", [id]));
+      const m = await post(alice, `Coming late on ${day.d}. I will reach the office at 12:00 PM.`);
+      let a = await mine(alice);
+      assert(a.my_notices.length === 1 && a.my_notices[0].can_cancel && a.my_notices[0].at === "12:00" && a.rules.short_per_month === 4, JSON.stringify(a));
+      assert(a.notice_marks[0].message_id === m.id && a.notice_marks[0].cancelled === false && !a.marks.length, JSON.stringify(a.notice_marks));
+      assert((await mine(bob)).my_notices.length === 0, "bob sees alice's notices as his own");
+      await expectError(cancel(bob, a.my_notices[0].id), /isn't available/);
+      await expectError(cancel(mallory, a.my_notices[0].id), /isn't available/);
+      const reg = async () => (await as(manager, ({ one }) => one("select public.attendance_register($1, $2, $2) as r", [conv, day.iso]))).r.find((r) => r.user_id === alice);
+      assert((await reg()).notices[0].kind === "late_in" && (await reg()).short_used === 1 && (await reg()).status === null, JSON.stringify(await reg()));
+      await cancel(alice, a.my_notices[0].id);
+      a = await mine(alice);
+      assert(a.my_notices.length === 0 && a.notice_marks[0].cancelled === true && (await reg()).short_used === 0, "not cancelled");
+      await post(alice, `Leave from ${day.iso.split("-").reverse().join("/")} to ${day.next.split("-").reverse().join("/")}`);
+      a = await mine(alice);
+      assert(a.my_notices.length === 2 && (await reg()).status === "leave", JSON.stringify(a.my_notices));
+      await cancel(alice, a.my_notices[1].id);
+      assert((await mine(alice)).my_notices.length === 1, "the second day was not taken off alone");
+      const n = await told(alice);
+      await cancel(manager, a.my_notices[0].id);
+      assert((await mine(alice)).my_notices.length === 0 && (await reg()).status === null && (await told(alice)) === n + 1, "HR could not remove it");
+      await expectError(as(alice, ({ q }) => q("select * from public.attendance_notices")), /permission denied/);
+      await expectError(as(alice, ({ q }) => q("select public.record_attendance_notice($1, $2, null, 'on leave', now())", [conv, bob])), /permission denied/);
+      await save(manager);
+    });
+
     await check("an owner can switch attendance off but only an administrator switches it on again", async () => {
       await save(manager, { on: false });
       assert((await as(alice, ({ one }) => one("select public.get_channel_attendance($1) as a", [conv]))).a === null, "still on");

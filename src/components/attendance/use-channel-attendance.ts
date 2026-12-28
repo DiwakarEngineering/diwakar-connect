@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useCachedState } from "@/lib/session-cache";
-import { attendanceView, indiaDay, markLabel, type AttendanceMark, type ChannelAttendance } from "@/lib/attendance";
+import { attendanceView, indiaDay, markLabel, noticeMarkLabel, type AttendanceMark, type ChannelAttendance } from "@/lib/attendance";
 
 /** Before the first answer; null = this channel has no attendance (most channels). */
 type Known = ChannelAttendance | null | undefined;
@@ -59,12 +59,16 @@ export function useChannelAttendance(conversationId: string, isChannel: boolean,
   }, [day, on, reload]);
 
   const marks = useMemo(() => new Map<string, AttendanceMark>((data?.marks ?? []).map((m) => [m.message_id, m])), [data]);
+  const notices = useMemo(() => new Map((data?.notice_marks ?? []).map((n) => [n.message_id, n])), [data]);
   const markFor = useCallback(
     (messageId: string) => {
       const m = marks.get(messageId);
-      return m ? { label: markLabel(m), late: m.mark === "late" } : null;
+      const n = notices.get(messageId);
+      // A notice sent while leaving is the check-out too.
+      const label = [n ? noticeMarkLabel(n) : "", m ? markLabel(m) : ""].filter(Boolean).join(" · ");
+      return label ? { label, late: m?.mark === "late" || !!n } : null;
     },
-    [marks],
+    [marks, notices],
   );
   return { attendance: data ?? null, view: data ? attendanceView(data, now) : null, markFor, reload };
 }

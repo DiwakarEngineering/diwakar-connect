@@ -19,6 +19,7 @@ import { ApprovalSheet, useConversationApprovals, type ApprovalKind } from "@/ch
 import { setPersonBlocked, useBlockedPeople, type ReportTarget } from "@/lib/safety";
 import { ReportSheet } from "@/components/report-sheet";
 import { AttendanceBar, useChannelAttendance } from "@/chat/attendance";
+import { NoticeSheet } from "@/chat/attendance-notice";
 import { AppFormSheet, FormsBar, getFormEntry, useChannelForms, useFormEntries, type ChannelForm } from "@/chat/app-forms";
 import type { FormValues } from "@/chat/app-forms-logic";
 import { Composer, type ComposerHandle } from "@/chat/composer";
@@ -69,6 +70,7 @@ function Ready({ meta, reloadMeta }: { meta: NonNullable<ReturnType<typeof useMe
   const newestSaved = api.ordered.find((m) => !m.pending && !m.failed)?.id;
   const oldestAt = api.ordered[api.ordered.length - 1]?.created_at;
   const attendance = useChannelAttendance(meta.id, meta.kind === "channel", newestSaved, oldestAt);
+  const [noticeOpen, setNoticeOpen] = useState(false);
   // A daily report pasted in the message box (the WhatsApp text), to fill the form from.
   const [pastedReport, setPastedReport] = useState<string | null>(null);
   // Correcting an entry in Connect: the posts the viewer may edit, and the one being edited.
@@ -310,6 +312,15 @@ function Ready({ meta, reloadMeta }: { meta: NonNullable<ReturnType<typeof useMe
           view={attendance.view}
           canPost={meta.canPost}
           onMark={(action) => api.send({ body: action === "in" ? "Present" : "Leaving for the day", mentions: [], replyToId: null, files: [] })}
+          onOpenNotice={attendance.attendance?.rules ? () => setNoticeOpen(true) : undefined}
+        />
+      ) : null}
+      {noticeOpen && attendance.attendance?.rules ? (
+        <NoticeSheet
+          onClose={() => setNoticeOpen(false)}
+          attendance={attendance.attendance}
+          onSend={(body) => api.send({ body, mentions: [], replyToId: null, files: [] })}
+          onChanged={attendance.reload}
         />
       ) : null}
       {api.status === "loading" ? (
