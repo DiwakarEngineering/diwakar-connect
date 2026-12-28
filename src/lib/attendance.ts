@@ -99,6 +99,9 @@ export function daysText(day: string, dayTo: string): string {
   return `${first} ${dayTo === addDays(day, 1) ? "and" : "to"} ${dayText(dayTo)}`;
 }
 
+/** The same time on a shift that starts at another hour: 11:00 is 13:00 when it starts two hours later. */
+export const shiftTime = (t: string, from: string, to: string) => hhmm(minutesOf(t) + minutesOf(to) - minutesOf(from));
+
 export type NoticeDraft = { kind: NoticeKind; day: string; dayTo: string; at: string; half: Half; reason: string };
 
 /** The message to post. The database reads the same words (parse_attendance_notice). */

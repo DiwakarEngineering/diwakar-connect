@@ -643,6 +643,9 @@ export type Database = {
           short_minutes?: number;
           short_per_month?: number;
           half_day_at?: string;
+          /** Added by 20261229000400_second_shift.sql. */
+          shift2_start?: string;
+          shift2_end?: string;
           updated_by: string | null;
           created_at: string;
           updated_at: string;
@@ -670,6 +673,7 @@ export type Database = {
       };
       cancel_attendance_notice: { Args: { p_notice_id: string }; Returns: undefined };
       attendance_register: { Args: { p_conversation_id: string; p_from: string; p_to: string }; Returns: Json };
+      set_attendance_shift: { Args: { p_conversation_id: string; p_user_id: string; p_second: boolean }; Returns: undefined };
       correct_attendance: { Args: { p_conversation_id: string; p_user_id: string; p_day: string; p_status: string; p_note: string }; Returns: undefined };
       block_user: { Args: { p_user_id: string }; Returns: undefined };
       unblock_user: { Args: { p_user_id: string }; Returns: undefined };

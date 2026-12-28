@@ -10,7 +10,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
-import { clock, clockAt, hours, indiaDay, NOTICE_LABEL, noticeLabel, STATUS_LABEL, type AttendanceStatus, type Half, type NoticeKind } from "@/lib/attendance";
+import { clock, clockAt, hours, indiaDay, NOTICE_LABEL, noticeLabel, shiftTime, STATUS_LABEL, type AttendanceStatus, type Half, type NoticeKind } from "@/lib/attendance";
 import { friendlyError } from "@/lib/errors";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -30,7 +30,11 @@ type RegisterRow = {
   notices?: { id: string; kind: NoticeKind; at: string | null; half: Half | null; reason: string | null }[];
   short_used?: number;
   short_per_month?: number;
+  /** Missing before the second shift database update. */
+  second_shift?: boolean;
 };
+/** "10:00 AM to 7:00 PM", then the second shift's hours. */
+type Shifts = readonly [string, string];
 type Tab = "register" | "rules";
 
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -41,12 +45,16 @@ const longDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString
 export function AttendanceDialog({ open, onClose, conversationId, channelName }: { open: boolean; onClose: () => void; conversationId: string; channelName: string }) {
   const [tab, setTab] = useState<Tab | null>(null);
   const [on, setOn] = useState<boolean | null>(null);
+  const [shifts, setShifts] = useState<Shifts | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const check = useCallback(async () => {
     const { data, error: e } = await getSupabaseBrowserClient().rpc("get_attendance_settings", { p_conversation_id: conversationId });
     if (e) return setError(friendlyError(e));
-    const enabled = !!data?.[0]?.enabled;
+    const s = data?.[0];
+    const enabled = !!s?.enabled;
+    const span = (a: string, b: string) => `${clock(a.slice(0, 5))} to ${clock(b.slice(0, 5))}`;
+    setShifts(s?.office_start && s.office_end && s.shift2_start && s.shift2_end ? [span(s.office_start, s.office_end), span(s.shift2_start, s.shift2_end)] : null);
     setError(null);
     setOn(enabled);
     setTab((t) => t ?? (enabled ? "register" : "rules"));
@@ -76,14 +84,14 @@ export function AttendanceDialog({ open, onClose, conversationId, channelName }:
           ))}
         </div>
       ) : null}
-      {tab === "register" && on ? <Register conversationId={conversationId} channelName={channelName} /> : null}
+      {tab === "register" && on ? <Register conversationId={conversationId} channelName={channelName} shifts={shifts} /> : null}
       {tab === "rules" ? <Rules conversationId={conversationId} onSaved={() => void check()} /> : null}
       {tab === null && !error ? <div className="py-6 text-sm text-ink-500">Loading...</div> : null}
     </Dialog>
   );
 }
 
-function Register({ conversationId, channelName }: { conversationId: string; channelName: string }) {
+function Register({ conversationId, channelName, shifts }: { conversationId: string; channelName: string; shifts: Shifts | null }) {
   const { push } = useToast();
   const today = indiaDay(Date.now());
   const [day, setDay] = useState(today);
@@ -105,6 +113,7 @@ function Register({ conversationId, channelName }: { conversationId: string; cha
 
   const rows = loaded?.day === day ? loaded.rows : null;
   const [removing, setRemoving] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string | null>(null);
   const count = (s: AttendanceStatus) => rows?.filter((r) => r.status === s).length ?? 0;
   const here = count("present") + count("late") + (rows?.filter((r) => r.status === "half_day" && r.check_in_at).length ?? 0);
   const expected = rows?.filter((r) => r.status || !r.day_off).length ?? 0;
@@ -115,6 +124,17 @@ function Register({ conversationId, channelName }: { conversationId: string; cha
     setRemoving(null);
     if (e) return setError(friendlyError(e));
     await load();
+  }
+
+  async function changeShift(row: RegisterRow, second: boolean) {
+    setMoving(row.user_id);
+    const { error: e } = await getSupabaseBrowserClient().rpc("set_attendance_shift", { p_conversation_id: conversationId, p_user_id: row.user_id, p_second: second });
+    if (e) setError(friendlyError(e));
+    else {
+      push({ tone: "success", title: `${row.display_name}: ${shifts![second ? 1 : 0]}` });
+      await load();
+    }
+    setMoving(null);
   }
 
   async function exportMonth() {
@@ -172,6 +192,18 @@ function Register({ conversationId, channelName }: { conversationId: string; cha
                       .filter(Boolean)
                       .join(" · ")}
                   </div>
+                  {shifts && r.second_shift !== undefined ? (
+                    <select
+                      aria-label={`Shift of ${r.display_name}`}
+                      value={r.second_shift ? "2" : "1"}
+                      disabled={moving === r.user_id}
+                      onChange={(e) => void changeShift(r, e.target.value === "2")}
+                      className="-ml-1 mt-0.5 max-w-full rounded border border-transparent bg-transparent py-0.5 text-xs font-medium text-ink-700 hover:border-line focus:border-brand-600 disabled:opacity-50"
+                    >
+                      <option value="1">{shifts[0]}</option>
+                      <option value="2">{shifts[1]}</option>
+                    </select>
+                  ) : null}
                   {r.notices?.map((n) => {
                     const short = n.kind === "late_in" || n.kind === "early_out";
                     return (
@@ -262,9 +294,9 @@ function Correction({ conversationId, row, onCancel, onSaved }: { conversationId
   );
 }
 
-type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[]; officeFrom: string; officeUntil: string; short: number; times: number; halfAt: string };
+type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[]; officeFrom: string; officeUntil: string; short: number; times: number; halfAt: string; shift2: { from: string; until: string } | null };
 // The check-in times are set in the database; HR can change the others here.
-const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "11:00", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4, halfAt: "14:00" };
+const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "11:00", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4, halfAt: "14:00", shift2: null };
 
 function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: () => void }) {
   const { push } = useToast();
@@ -292,7 +324,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
         const hm = (t: string) => t.slice(0, 5);
         setForm(
           s
-            ? { enabled: s.enabled, from: hm(s.checkin_from), present: hm(s.present_until), late: hm(s.late_until), out: s.checkout_enabled, outFrom: hm(s.checkout_from), outUntil: hm(s.checkout_until), days: s.work_days, holidays: s.holidays, officeFrom: hm(s.office_start ?? PROPOSED.officeFrom), officeUntil: hm(s.office_end ?? PROPOSED.officeUntil), short: s.short_minutes ?? PROPOSED.short, times: s.short_per_month ?? PROPOSED.times, halfAt: hm(s.half_day_at ?? PROPOSED.halfAt) }
+            ? { enabled: s.enabled, from: hm(s.checkin_from), present: hm(s.present_until), late: hm(s.late_until), out: s.checkout_enabled, outFrom: hm(s.checkout_from), outUntil: hm(s.checkout_until), days: s.work_days, holidays: s.holidays, officeFrom: hm(s.office_start ?? PROPOSED.officeFrom), officeUntil: hm(s.office_end ?? PROPOSED.officeUntil), short: s.short_minutes ?? PROPOSED.short, times: s.short_per_month ?? PROPOSED.times, halfAt: hm(s.half_day_at ?? PROPOSED.halfAt), shift2: s.shift2_start && s.shift2_end ? { from: hm(s.shift2_start), until: hm(s.shift2_end) } : null }
             : PROPOSED,
         );
       });
@@ -375,6 +407,12 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
             </Field>
           </div>
           <p className="mt-1.5 text-xs text-ink-500">Coming late and leaving early are counted together.</p>
+          {form.shift2 && form.officeFrom && form.halfAt ? (
+            <p className="mt-1.5 text-xs text-ink-500">
+              {clock(form.shift2.from)} to {clock(form.shift2.until)} shift: the same rules, with check-in from {clock(shiftTime(form.from, form.officeFrom, form.shift2.from))} to {clock(shiftTime(form.late, form.officeFrom, form.shift2.from))} and the half day at{" "}
+              {clock(shiftTime(form.halfAt, form.officeFrom, form.shift2.from))}. Choose who is on it in the Register, under each name.
+            </p>
+          ) : null}
         </div>
       ) : null}
       <fieldset>
