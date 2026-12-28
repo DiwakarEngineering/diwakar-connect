@@ -6,8 +6,8 @@ export type NoticeKind = "late_in" | "early_out" | "half_day" | "leave";
 export type Half = "first" | "second";
 /** One day of one of my notices; several days of leave share the batch. */
 export type AttendanceNotice = { id: string; batch_id: string; day: string; kind: NoticeKind; at: string | null; half: Half | null; can_cancel: boolean };
-export type NoticeMark = { message_id: string; kind: NoticeKind; day: string; day_to: string; at: string | null; half: Half | null; cancelled: boolean };
-export type AttendanceRules = { office_start: string; office_end: string; short_minutes: number; short_per_month: number; work_days: number[]; holidays: string[] };
+export type NoticeMark = { message_id: string; kind: NoticeKind; day: string; day_to: string; days?: number; at: string | null; half: Half | null; cancelled: boolean };
+export type AttendanceRules = { office_start: string; office_end: string; half_day_at?: string; short_minutes: number; short_per_month: number; work_days: number[]; holidays: string[] };
 export type ChannelAttendance = {
   /** India date (YYYY-MM-DD) the answer is for. */
   day: string;
@@ -69,11 +69,14 @@ export function noticeLabel(n: { kind: NoticeKind; at: string | null; half: Half
   if (n.kind === "half_day") return `Half day · ${n.half} half off`;
   return NOTICE_LABEL[n.kind] + (n.at ? ` · ${clock(n.at)}` : "");
 }
-/** The line under the message that gave the notice, with its day. */
-export const noticeMarkLabel = (n: NoticeMark) => `${noticeLabel(n)} · ${shortDay(n.day)}${n.day_to !== n.day ? ` to ${shortDay(n.day_to)}` : ""}${n.cancelled ? " · cancelled" : ""}`;
+/** The line under the message that gave the notice, with its day or days. */
+export function noticeMarkLabel(n: NoticeMark): string {
+  const days = n.day_to === n.day ? shortDay(n.day) : n.days === 2 ? `${shortDay(n.day)} and ${shortDay(n.day_to)}` : `${shortDay(n.day)} to ${shortDay(n.day_to)}${n.days ? ` (${n.days} days)` : ""}`;
+  return `${noticeLabel(n)} · ${days}${n.cancelled ? " · cancelled" : ""}`;
+}
 
-/** The middle of the office day, where a half day starts or ends. */
-export const halfTime = (r: AttendanceRules) => hhmm(Math.floor((minutesOf(r.office_start) + minutesOf(r.office_end)) / 2));
+/** Where a half day starts or ends; before that rule existed, the middle of the office day. */
+export const halfTime = (r: AttendanceRules) => r.half_day_at ?? hhmm(Math.floor((minutesOf(r.office_start) + minutesOf(r.office_end)) / 2));
 
 /** The times that can be chosen for coming late or leaving early, every 15 minutes. */
 export function noticeTimes(r: AttendanceRules, kind: NoticeKind): string[] {
@@ -89,6 +92,13 @@ export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T0
 /** How often I came late or left early in the month of a day, by the notices given. */
 export const shortUsed = (a: ChannelAttendance, day: string) => (a.my_notices ?? []).filter((n) => (n.kind === "late_in" || n.kind === "early_out") && n.day.slice(0, 7) === day.slice(0, 7)).length;
 
+/** "28 and 29 Dec 2026", "28 to 31 Dec 2026", "31 Dec 2026 and 1 Jan 2027". */
+export function daysText(day: string, dayTo: string): string {
+  if (dayTo <= day) return dayText(day);
+  const first = day.slice(0, 7) === dayTo.slice(0, 7) ? String(Number(day.slice(8))) : dayText(day);
+  return `${first} ${dayTo === addDays(day, 1) ? "and" : "to"} ${dayText(dayTo)}`;
+}
+
 export type NoticeDraft = { kind: NoticeKind; day: string; dayTo: string; at: string; half: Half; reason: string };
 
 /** The message to post. The database reads the same words (parse_attendance_notice). */
@@ -99,7 +109,8 @@ export function noticeText(r: AttendanceRules, d: NoticeDraft): string {
     late_in: `Coming late ${on}. I will reach the office at ${clock(d.at)}.`,
     early_out: `Leaving early ${on}. I will leave the office at ${clock(d.at)}.`,
     half_day: `Half day ${on}, ${d.half} half off. I will ${d.half === "first" ? "reach" : "leave"} the office at ${clock(halfTime(r))}.`,
-    leave: d.dayTo > d.day ? `Leave from ${dayText(d.day)} to ${dayText(d.dayTo)}.` : `Leave ${on}.`,
+    // The database reads "28 and 29 Dec" since the update that added the half day rule.
+    leave: r.half_day_at || d.dayTo <= d.day ? `Leave on ${daysText(d.day, d.dayTo)}.` : `Leave from ${dayText(d.day)} to ${dayText(d.dayTo)}.`,
   }[d.kind];
   return reason ? `${text} Reason: ${reason}` : text;
 }
