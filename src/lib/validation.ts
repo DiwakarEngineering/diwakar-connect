@@ -127,6 +127,19 @@ export const tableCardSchema = z.object({
   style: z.literal("report").optional(),
   /** One per row, for the whole row's colour; "total" is a totals row. */
   rowTones: z.array(z.enum(["good", "warn", "bad", "total"]).nullable()).max(1000).optional(),
+  /** Rows grouped by how they did, listed above the table (the all-sites daily report). */
+  bands: z
+    .array(
+      z.object({
+        tone: z.enum(["good", "warn", "bad"]),
+        label: z.string().max(20),
+        title: z.string().max(60),
+        range: z.string().max(40),
+        items: z.array(z.object({ name: z.string().max(80), value: z.string().max(20) })).max(50),
+      }),
+    )
+    .max(3)
+    .optional(),
   /** Cells to check, as [row, column] from 0: shown in orange. */
   flags: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).max(500).optional(),
   footer: z.string().trim().max(300).optional(),

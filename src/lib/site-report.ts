@@ -146,9 +146,14 @@ export function remarksText(day: SiteDay): string {
   if (day.weather) parts.push(/weather/i.test(day.weather) ? day.weather : `${day.weather} Weather`);
   if (day.failure) {
     const both = /^Grid failure: ([\s\S]+)\. Plant trip: ([\s\S]+)$/i.exec(day.reason ?? "");
-    const what = both ? "Total Shutdown" : day.failure === "grid" ? "Grid Failure" : "Plant Trip";
-    const why = both ? `Grid: ${both[1]}; Plant: ${both[2]}` : (day.reason ?? (day.failure === "grid" ? usualGridReason(day.site) : null));
-    parts.push(`${what}${day.minutes ? ` = ${duration(day.minutes)}` : ""}${why ? ` (${why})` : ""}`);
+    const time = day.minutes ? ` = ${duration(day.minutes)}` : "";
+    if (both) {
+      // One list of times for both: how long each took isn't known, only the total.
+      parts.push(`Total Shutdown${time}`, `Grid Failure (${both[1]})`, `Plant Trip (${both[2]})`);
+    } else {
+      const why = day.reason ?? (day.failure === "grid" ? usualGridReason(day.site) : null);
+      parts.push(`${day.failure === "grid" ? "Grid Failure" : "Plant Trip"}${time}${why ? ` (${why})` : ""}`);
+    }
   }
   // Module cleaning isn't part of this report.
   const other = (day.remarks ?? "").split(/\.\s+|\n/).map((s) => s.trim().replace(/\.$/, "")).filter((s) => s && !/^cleaning (cycle|completion)/i.test(s));
@@ -226,7 +231,15 @@ export function buildSiteCard(reading: FormReading | null): { text: string; card
   };
 }
 
-/** The report for one day. Sites that haven't reported are shown as "Pending" and have no rank. */
+/** The report's colour bands, by daily yield (kWh/kWp, unrounded). */
+const BANDS = [
+  { tone: "good", label: "GREEN", title: "Good performance", range: "2.00 or higher", from: 2 },
+  { tone: "warn", label: "YELLOW", title: "Needs monitoring", range: "1.00 to < 2.00", from: 1 },
+  { tone: "bad", label: "RED", title: "Critical - Immediate action", range: "< 1.00", from: -Infinity },
+] as const;
+const bandOf = (sy: number) => BANDS.find((b) => sy >= b.from)!.tone;
+
+/** The report for one day, laid out as the O&M team's PDF. Sites that haven't reported are "Pending", without a rank. */
 export function buildSiteReport(date: string, days: SiteDay[], insolation: Map<SiteKey, number>): { complete: boolean; text: string; card: TableCard } {
   const bySite = new Map(days.map((d) => [d.site, d]));
   const yields = REPORT_SITES.flatMap((s) => (bySite.has(s.key) ? [{ site: s, sy: bySite.get(s.key)!.kwh / s.dcKwp }] : []));
@@ -238,17 +251,15 @@ export function buildSiteReport(date: string, days: SiteDay[], insolation: Map<S
     const day = bySite.get(s.key);
     if (!day) {
       rowTones.push(null);
-      return [String(i + 1), s.name, fixed(s.dcKwp), fixed(s.acKw), "Pending", "–", "–", "–", "–", "–", "–", "–", "Report not received"];
+      return [String(i + 1), s.name, fixed(s.dcKwp), fixed(s.acKw), "Pending", "–", "–", "–", "–", "–", "–", "Report not received"];
     }
     const sy = day.kwh / s.dcKwp;
-    const rank = rankOf(sy);
     const sun = insolation.get(s.key) ?? 0;
     const wrongSun = sun > MAX_INSOLATION;
-    rowTones.push(rank <= 4 ? "good" : rank <= 8 ? "warn" : "bad");
-    if (wrongSun) flags.push([i, 10], [i, 11], [i, 12]);
+    rowTones.push(bandOf(sy));
+    if (wrongSun) flags.push([i, 9], [i, 10], [i, 11]);
     return [
-      String(i + 1), s.name, fixed(s.dcKwp), fixed(s.acKw), fixed(day.kwh), sy.toFixed(2), String(rank),
-      rank <= 4 ? "Good" : rank <= 8 ? "Average" : "Below average",
+      String(i + 1), s.name, fixed(s.dcKwp), fixed(s.acKw), fixed(day.kwh), sy.toFixed(2), String(rankOf(sy)),
       percent((day.kwh / (s.dcKwp * 24)) * 100), percent((day.kwh / (s.acKw * 24)) * 100),
       sun > 0 ? sun.toFixed(2) : "–", sun > 0 ? percent((sy / sun) * 100) : "–",
       `${wrongSun ? "Check insolation. " : ""}${remarksText(day)}`,
@@ -261,39 +272,44 @@ export function buildSiteReport(date: string, days: SiteDay[], insolation: Map<S
   const dc = inSites.reduce((s, x) => s + x.dcKwp, 0);
   const ac = inSites.reduce((s, x) => s + x.acKw, 0);
   const complete = inSites.length === REPORT_SITES.length;
+  const siteCount = complete ? String(REPORT_SITES.length) : `${inSites.length} of ${REPORT_SITES.length}`;
   const sy = dc ? kwh / dc : 0;
   rowTones.push("total");
-  rows.push(["", complete ? "All sites" : `${inSites.length} of ${REPORT_SITES.length} sites`, fixed(dc), fixed(ac), fixed(kwh), sy.toFixed(2), "", "", percent(dc ? (kwh / (dc * 24)) * 100 : 0), percent(ac ? (kwh / (ac * 24)) * 100 : 0), "", "", ""]);
+  rows.push(["", complete ? "All sites" : `${siteCount} sites`, fixed(dc), fixed(ac), fixed(kwh), sy.toFixed(2), "", percent(dc ? (kwh / (dc * 24)) * 100 : 0), percent(ac ? (kwh / (ac * 24)) * 100 : 0), "", "", ""]);
 
   const best = [...yields].sort((a, b) => b.sy - a.sy)[0];
-  const { long, weekday } = longDate(date);
-  const summary = [
-    { label: "Actual generation", value: `${fixed(kwh)} kWh` },
-    { label: "Specific yield", value: `${sy.toFixed(2)} kWh/kWp` },
-    { label: "Highest yield", value: best?.site.name ?? "–" },
-  ];
+  const { long } = longDate(date);
+  const title = "Solar Daily Generation Performance Report";
   return {
     complete,
-    text: `Solar Generation Report for All ${REPORT_SITES.length} Sites · ${long}`,
+    text: `${title} · ${long}`,
     card: {
       type: "table",
       style: "report",
-      title: `Solar Generation Report for All ${REPORT_SITES.length} Sites`,
-      subtitle: `${long} · ${weekday}`,
-      summary,
+      title,
+      subtitle: long,
+      summary: [
+        { label: "Sites", value: siteCount },
+        { label: "Generation", value: `${fixed(kwh)} kWh` },
+        { label: "Daily yield", value: `${sy.toFixed(2)} kWh/kWp` },
+        { label: "Highest yield", value: best ? `${best.site.name} (${best.sy.toFixed(2)} kWh/kWp)` : "–" },
+      ],
+      bands: BANDS.map(({ tone, label, title, range }) => ({
+        tone, label, title, range,
+        items: yields.filter((y) => bandOf(y.sy) === tone).map((y) => ({ name: y.site.name, value: y.sy.toFixed(2) })),
+      })),
       columns: [
         { header: "No.", align: "center" }, { header: "Plant name", bold: true },
-        { header: "DC capacity (kWp)", align: "right" }, { header: "AC capacity (kW)", align: "right" },
-        { header: "Generation (kWh)", align: "right", bold: true }, { header: "Specific yield (kWh/kWp)", align: "right" },
-        { header: "Rank", align: "center", bold: true }, { header: "Performance", align: "center", bold: true },
-        { header: "DC CUF (%)", align: "right" }, { header: "AC CUF (%)", align: "right" },
-        { header: "Insolation (kWh/m²)", align: "right" }, { header: "PR (%)", align: "right" }, { header: "Remarks" },
+        { header: "DC capacity (kWp)", align: "center" }, { header: "AC capacity (kW)", align: "center" },
+        { header: "Generation (kWh)", align: "center", bold: true }, { header: "Daily yield (kWh/kWp)", align: "center" },
+        { header: "Rank", align: "center", bold: true }, { header: "DC CUF (%)", align: "center" }, { header: "AC CUF (%)", align: "center" },
+        { header: "Insolation (kWh/m²)", align: "center" }, { header: "PR (%)", align: "center" }, { header: "Remarks" },
       ],
       rows,
       rowTones,
       flags,
-      tones: { Good: "good", Average: "warn", "Below average": "bad", Pending: "warn" },
-      footer: "Rank is by specific yield (daily generation / DC capacity): 1–4 Good, 5–8 Average, 9–12 Below average. PR = specific yield / insolation; CUF uses 24 hours. A dash means no insolation reading.",
+      tones: { Pending: "warn" },
+      footer: "Colour bands and ranks use unrounded daily yield (kWh/kWp). Rank 1 is highest. CUF uses 24 hours. A dash indicates unavailable data.",
     },
   };
 }

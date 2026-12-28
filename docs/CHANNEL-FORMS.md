@@ -456,17 +456,20 @@ Connect keeps every correction (who, when, the answers before and after) in
 ## 11. The all-sites daily performance report (made in Connect)
 
 When the daily generation form of **all 12 sites** has been sent for a date, Connect
-posts "Solar Generation Report for All 12 Sites" in the chosen channel. Nobody has to
+posts the "Solar Daily Generation Performance Report" in the chosen channel. Nobody has to
 press anything. Corrections and late insolation readings update the same post.
 
 - **Figures:** the sums of the sheet's Apps Script (section 6), in `src/lib/site-report.ts`,
   with the 12 sites' names and capacities. Generation is the sum of the inverter boxes.
-  Rank is by specific yield: 1–4 Good, 5–8 Average, 9–12 Below average.
+  Rank is by daily yield (kWh/kWp, unrounded). Colours and the three lists at the top go by
+  daily yield too: 2.00 or higher green, 1.00 to below 2.00 yellow, below 1.00 red (`BANDS`).
+- **Layout:** the O&M team's PDF (1080 x 934 points). **Snapshot** and **PDF** under the
+  report draw that page (`src/lib/report-page.ts`); **Excel** has the same table.
 - **Insolation:** from the insolation form (a number box named after each site), or an
   *Insolation* box in the generation form. None: a dash. Over 10 kWh/m²: "Check insolation".
 - **Remarks:** "OK, <weather> Weather, Grid Failure = 1 H 25 M (<reason>)", counting
   07:00 to 19:00. A single outage list for both a grid failure and a plant trip is shown
-  as "Total Shutdown".
+  as "Total Shutdown = 19 M, Grid Failure (…), Plant Trip (…)".
 - **After it is posted**, a site whose entry moved to another day shows as "Pending".
   A deleted entry counts from the next update of that day's report.
 - **Reasons:** `src/lib/site-reasons.ts` has each site's usual grid reason (filled in when
