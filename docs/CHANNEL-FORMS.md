@@ -215,6 +215,11 @@ HTTP 200 or 422:
 - `mentions`: up to 20 emails to @mention (e.g. the site engineer when an
   inverter needs checking). Only members of the channel are mentioned and notified.
 - `message` is shown only to the member who sent the form.
+- For the **daily generation form** Connect makes the card itself: each inverter's
+  generation per kW, its share of the site's best inverter and OK / Need to Check
+  (below 85%), as in section 6. The Suite's `text`, `mentions` and the card's `link`
+  are kept; without a `text` Connect writes one. Inverter DC loads are in
+  `src/lib/site-report.ts` (`INVERTER_KW`): change them there when strings are changed.
 - `card` is the same table card the incoming webhooks take (section 5).
 
 ---

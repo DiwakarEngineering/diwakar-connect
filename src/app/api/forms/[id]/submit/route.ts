@@ -3,7 +3,7 @@ import { ApiError, enforceRateLimit, handler, parseJson, requireActiveUser, requ
 import { formRequestSchema, formSubmitResultSchema } from "@/lib/app-forms";
 import { callFormEndpoint, loadEntryForEdit, loadFormTarget } from "@/lib/app-forms.server";
 import { logger } from "@/lib/logger";
-import { recordForSiteReport } from "@/lib/site-report.server";
+import { openFields, recordForSiteReport, siteEntryReport } from "@/lib/site-report.server";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +28,7 @@ export const POST = handler("forms.submit", async (request: Request, ctx: { para
   const target = await loadFormTarget(id, caller);
   const entry = input.editMessageId ? await loadEntryForEdit(input.editMessageId, target.formId, caller) : undefined;
   const values = input.values ?? {};
+  const fields = openFields(target, caller, values);
   const result = await callFormEndpoint(target, caller, "form.submit", values, formSubmitResultSchema, entry);
 
   if (!result.ok) {
@@ -37,21 +38,27 @@ export const POST = handler("forms.submit", async (request: Request, ctx: { para
     );
   }
 
+  // A site's daily readings are posted with that site's report, so everyone sees it is filled.
+  const said = `${result.card?.title ?? ""} ${result.text ?? ""}`;
+  const site = await siteEntryReport(fields, values, said);
+  const text = result.text || site?.text || "";
+  const card = site ? { ...site.card, link: result.card?.link } : (result.card ?? null);
+
   const admin = requireServiceClient();
   const { data, error } = entry
     ? await admin.rpc("update_app_form_submission", {
         p_message_id: entry.messageId,
         p_user_id: caller.user.id,
-        p_body: result.text ?? "",
-        p_card: result.card ?? null,
+        p_body: text,
+        p_card: card,
         p_mention_emails: result.mentions ?? [],
         p_answers: values,
       })
     : await admin.rpc("post_app_form_submission", {
         p_form_id: target.formId,
         p_user_id: caller.user.id,
-        p_body: result.text ?? "",
-        p_card: result.card ?? null,
+        p_body: text,
+        p_card: card,
         p_mention_emails: result.mentions ?? [],
         p_answers: values,
       });
@@ -60,8 +67,8 @@ export const POST = handler("forms.submit", async (request: Request, ctx: { para
     // The other app already saved the answers: say so, so nobody fills it twice.
     throw new ApiError("server_error", "Saved in Diwakar Suite, but Connect couldn't post it in the channel.");
   }
-  logger.info(entry ? "forms.entry_corrected" : "forms.submitted", { form: target.formId, card: !!result.card });
+  logger.info(entry ? "forms.entry_corrected" : "forms.submitted", { form: target.formId, card: !!card });
   // The all-sites daily report: posted once every site is in, updated by corrections.
-  if (data) after(() => recordForSiteReport(target, caller, values, data, `${result.card?.title ?? ""} ${result.text ?? ""}`));
+  if (data) after(() => recordForSiteReport(target, caller, values, data, said, fields));
   return NextResponse.json({ ok: true, messageId: data, edited: !!entry, message: result.message ?? null });
 });

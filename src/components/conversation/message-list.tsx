@@ -52,6 +52,7 @@ export function MessageList(props: Props) {
   const { api, people, me } = props;
   const { store, status, error, hasMore, loadingOlder } = api;
   const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const prevEdges = useRef<{ first?: string; last?: string; height: number; top: number }>({ height: 0, top: 0 });
   const nearBottom = useRef(true);
@@ -77,12 +78,27 @@ export function MessageList(props: Props) {
       const lastMsg = last ? store.messages.get(last) : undefined;
       if (!prev.last || nearBottom.current || lastMsg?.sender_id === me) {
         el.scrollTop = el.scrollHeight;
+        nearBottom.current = true;
       } else {
         setUnseen((n) => n + 1);
       }
     }
     prevEdges.current = { first, last, height: el.scrollHeight, top: el.scrollTop };
   }, [me, store.messages, store.timeline]);
+
+  // A report table or picture fills in a moment after its message: stay at the bottom, so it is
+  // on screen and not below it. Someone reading further up isn't moved.
+  useEffect(() => {
+    const el = containerRef.current;
+    const content = contentRef.current;
+    if (!el || !content) return;
+    const observer = new ResizeObserver(() => {
+      if (nearBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(content);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [status]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -104,6 +120,7 @@ export function MessageList(props: Props) {
 
   useEffect(() => {
     if (!props.highlightedId) return;
+    nearBottom.current = false;
     document.getElementById(`m-${props.highlightedId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [props.highlightedId]);
 
@@ -124,7 +141,9 @@ export function MessageList(props: Props) {
         ref={containerRef}
         onScroll={(e) => {
           const el = e.currentTarget;
-          nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          // Only moving up leaves the bottom; the list growing under it doesn't.
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) nearBottom.current = true;
+          else if (el.scrollTop < prevEdges.current.top - 1) nearBottom.current = false;
           if (nearBottom.current && unseen) setUnseen(0);
           prevEdges.current = { ...prevEdges.current, height: el.scrollHeight, top: el.scrollTop };
         }}
@@ -134,6 +153,7 @@ export function MessageList(props: Props) {
         aria-live="polite"
         aria-relevant="additions"
       >
+        <div ref={contentRef} className={store.timeline.length === 0 ? "h-full" : undefined}>
         <div ref={sentinelRef} aria-hidden="true" />
         {hasMore ? (
           <div className="flex justify-center py-3">
@@ -230,6 +250,7 @@ export function MessageList(props: Props) {
             </section>
           ));
         })()}
+        </div>
       </div>
 
       {props.typingLabel ? (
