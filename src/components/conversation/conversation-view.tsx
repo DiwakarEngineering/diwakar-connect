@@ -579,7 +579,8 @@ function ReadyConversation({
             setFillingForm(channelForms.forms.find((f) => f.id === id) ?? null);
           }}
         />
-        <WhenOpened open={fillingForm !== null}>
+        {/* Ready in advance in channels that have forms, so the first click opens it at once. */}
+        <WhenOpened open={fillingForm !== null || channelForms.forms.length > 0}>
           <AppFormDialog
             form={fillingForm}
             pastedText={pastedReport}
