@@ -1611,6 +1611,54 @@ async function main() {
       await save(manager);
     });
 
+    await check("12 to 8 shift: HR sets it, and check-in, late, early, half day and check-out follow; others stay on 10 to 7", async () => {
+      await clear();
+      await save(manager);
+      const shift = (who, user, second) => as(who, ({ q }) => q("select public.set_attendance_shift($1, $2, $3)", [conv, user, second]));
+      await expectError(shift(alice, alice, true), /owners and administrators/);
+      await expectError(shift(manager, mallory, true), /isn't in the attendance channel/);
+      const before = await told(alice);
+      await shift(manager, alice, true);
+      await shift(manager, alice, true);
+      assert((await told(alice)) === before + 1, "told once");
+      const n = (await rows("select title, body from public.notifications where user_id = $1 and title like 'Your shift is now%' order by created_at desc limit 1", [alice]))[0];
+      assert(n.title === "Your shift is now 12:00 PM to 8:00 PM" && n.body === "Mark your attendance between 11:00 AM and 1:00 PM.", JSON.stringify(n));
+
+      assert((await mark(alice, "2027-03-01 10:59:00")) === "too_early" && (await mark(alice, "2027-03-01 11:00:00")) === "present", "opens at 11:00");
+      assert((await mark(alice, "2027-03-02 13:00:30")) === "present" && (await mark(alice, "2027-03-03 13:01:00")) === "too_late", "closes at 1:00 PM");
+      assert((await mark(bob, "2027-03-01 11:01:00")) === "too_late" && (await mark(bob, "2027-03-02 09:05:00")) === "present", "bob is on 10 to 7");
+      assert((await mark(alice, "2027-03-01 18:29:00")) === "already" && (await mark(alice, "2027-03-01 18:30:00")) === "checked_out", "check-out from 6:30 PM");
+      assert((await mark(alice, "2027-03-02 21:00:00")) === "checked_out", "check-out until 9:00 PM");
+
+      // Four a month together, up to two hours each.
+      assert((await notice(alice, "2027-03-04 10:00", "Coming late on 4 Mar 2027. I will reach the office at 12:00 PM.")) === "refused", "12:00 isn't late");
+      assert((await notice(alice, "2027-03-04 10:00", "Coming late on 4 Mar 2027. I will reach the office at 2:15 PM.")) === "refused", "more than two hours");
+      assert((await notice(alice, "2027-03-04 10:00", "Coming late on 4 Mar 2027. I will reach the office at 2:00 PM.")) === "late_in", "2:00 PM");
+      assert((await mark(alice, "2027-03-04 12:59:00")) === "too_early" && (await mark(alice, "2027-03-04 14:10:00")) === "present", "present at 2:10 PM");
+      assert((await notice(alice, "2027-03-05 11:00", "Leaving early on 5 Mar 2027. I will leave the office at 5:45 PM.")) === "refused", "early by more than two hours");
+      assert((await notice(alice, "2027-03-05 11:00", "I will leave at 7 today")) === "early_out", "7 PM is early on this shift");
+      assert((await notice(bob, "2027-03-05 10:00", "I will leave at 7 today")) === null, "and the end of the day on the other");
+      for (const d of [8, 9]) assert((await notice(alice, "2027-03-05 11:00", `Leaving early on ${d} Mar 2027. I will leave the office at 6:00 PM.`)) === "early_out", `${d} Mar`);
+      assert((await notice(alice, "2027-03-05 11:00", "Leaving early on 10 Mar 2027. I will leave the office at 6:00 PM.")) === "refused", "the fifth");
+
+      // Half day at 4:00 PM.
+      assert((await notice(alice, "2027-03-05 11:00", "Half day on 11 Mar 2027, first half off.")) === "half_day", "half day");
+      assert((await active(alice, "2027-03-11"))[0].at === "16:00:00", "changes over at 4:00 PM");
+      assert((await mark(alice, "2027-03-11 14:50:00")) === "too_early" && (await mark(alice, "2027-03-11 16:10:00")) === "present", "arrives at 4:10 PM");
+
+      const see = async (user) => (await as(user, ({ q }) => q("select public.get_channel_attendance($1) as a", [conv])))[0].a;
+      const [a, b] = [await see(alice), await see(bob)];
+      assert(a.rules.office_start === "12:00" && a.rules.office_end === "20:00" && a.rules.half_day_at === "16:00" && a.checkout_until === "21:00", JSON.stringify(a.rules));
+      assert(b.rules.office_start === "10:00" && b.rules.half_day_at === "14:00" && b.late_until === "11:00", JSON.stringify(b.rules));
+      const reg = (await as(manager, ({ q }) => q("select public.attendance_register($1, '2027-03-01', '2027-03-01') as r", [conv])))[0].r;
+      assert(reg.find((r) => r.user_id === alice).second_shift === true && reg.find((r) => r.user_id === bob).second_shift === false, "register shows the shift");
+
+      await shift(manager, alice, false);
+      assert((await active(alice, "2027-03-11"))[0].at === "14:00:00", "a coming half day moves back");
+      assert((await mark(alice, "2027-03-12 09:30:00")) === "present", "back on 10 to 7");
+      await clear();
+    });
+
     await check("a real notice shows for its sender and in the register, can be cancelled in time, and HR can remove it", async () => {
       await clear();
       await db.query("update public.attendance_settings set checkin_from = '00:00', present_until = '00:01', late_until = '00:02', checkout_enabled = false, work_days = '{1,2,3,4,5,6,7}', holidays = '{}' where conversation_id = $1", [conv]);
