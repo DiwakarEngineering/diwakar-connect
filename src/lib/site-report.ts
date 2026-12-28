@@ -280,9 +280,10 @@ export function buildSiteReport(date: string, days: SiteDay[], insolation: Map<S
   const best = [...yields].sort((a, b) => b.sy - a.sy)[0];
   const { long } = longDate(date);
   const title = "Solar Daily Generation Performance Report";
+  const missing = REPORT_SITES.filter((s) => !bySite.has(s.key)).map((s) => s.name.split(" - ")[0]);
   return {
     complete,
-    text: `${title} · ${long}`,
+    text: `${title} · ${long}${complete ? "" : ` · ${siteCount} sites. Not received: ${missing.join(", ")}`}`,
     card: {
       type: "table",
       style: "report",

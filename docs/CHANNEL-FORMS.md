@@ -455,9 +455,15 @@ Connect keeps every correction (who, when, the answers before and after) in
 
 ## 11. The all-sites daily performance report (made in Connect)
 
-When the daily generation form of **all 12 sites** has been sent for a date, Connect
-posts the "Solar Daily Generation Performance Report" in the chosen channel. Nobody has to
-press anything. Corrections and late insolation readings update the same post.
+Connect posts the "Solar Daily Generation Performance Report" in the chosen channel when the
+daily generation form of **all 12 sites** has been sent for the day, and **at 7 PM** (India) at
+the latest. Nobody has to press anything. At 7 PM the sites that haven't sent it are "Pending"
+and the totals are of the others. Late forms, corrections and insolation readings update the
+same post.
+
+The 7 PM timer is a Cloudflare cron trigger (`triggers` in `wrangler.jsonc`, in UTC), run by
+`cloudflare-worker.mjs` through `/api/reports/daily`. It runs again at 7:10 PM in case the first
+run fails. Its runs are listed in Cloudflare under the Worker's **Settings → Trigger events**.
 
 - **Figures:** the sums of the sheet's Apps Script (section 6), in `src/lib/site-report.ts`,
   with the 12 sites' names and capacities. Generation is the sum of the inverter boxes.
