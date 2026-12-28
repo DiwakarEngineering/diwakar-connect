@@ -603,6 +603,9 @@ export type Database = {
         Args: { p_form_id: string; p_user_id: string };
         Returns: { conversation_id: string; form_name: string; endpoint_url: string; signing_secret: string; channel_name: string; team_name: string }[];
       };
+      save_site_reading: { Args: { p_message_id: string; p_date: string; p_reading?: Json | null; p_insolation?: Json }; Returns: string[] };
+      site_report_data: { Args: { p_date: string }; Returns: Json | null };
+      post_site_report: { Args: { p_date: string; p_body: string; p_card: Json }; Returns: string | null };
       post_app_form_submission: {
         Args: { p_form_id: string; p_user_id: string; p_body: string; p_card?: Json | null; p_mention_emails?: string[]; p_answers?: Json | null };
         Returns: string;

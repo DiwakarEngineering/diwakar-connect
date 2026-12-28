@@ -119,10 +119,16 @@ export const tableCardSchema = z.object({
   title: z.string().trim().min(1).max(200),
   subtitle: z.string().trim().max(200).optional(),
   summary: z.array(z.object({ label: z.string().trim().min(1).max(40), value: z.string().trim().max(80) })).max(8).optional(),
-  columns: z.array(z.object({ header: z.string().trim().min(1).max(60), align: z.enum(["left", "right", "center"]).optional() })).min(1).max(24),
+  columns: z.array(z.object({ header: z.string().trim().min(1).max(60), align: z.enum(["left", "right", "center"]).optional(), bold: z.boolean().optional() })).min(1).max(24),
   rows: z.array(z.array(cell).max(24)).max(1000),
   /** Cell values to colour, e.g. {"Good": "good", "Average": "warn", "Critical": "bad"}. */
   tones: z.record(z.string().max(60), z.enum(["good", "warn", "bad"])).optional(),
+  /** "report": coloured rows under a dark header, every row shown (the all-sites daily report). */
+  style: z.literal("report").optional(),
+  /** One per row, for the whole row's colour; "total" is a totals row. */
+  rowTones: z.array(z.enum(["good", "warn", "bad", "total"]).nullable()).max(1000).optional(),
+  /** Cells to check, as [row, column] from 0: shown in orange. */
+  flags: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).max(500).optional(),
   footer: z.string().trim().max(300).optional(),
   link: z.object({ label: z.string().trim().min(1).max(40), url: z.string().url().max(500).refine((u) => u.startsWith("https://"), "must start with https://") }).optional(),
 });

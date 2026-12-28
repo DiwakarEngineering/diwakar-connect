@@ -1560,6 +1560,55 @@ async function main() {
     });
   }
 
+  // --- All-sites daily report ----------------------------------------------
+  {
+    const card = (n) => JSON.stringify({ type: "table", title: "Report", columns: [{ header: "Plant" }], rows: [[String(n)]] });
+    const day = "2026-12-25";
+    const entry = async () => (await rows("insert into public.messages (conversation_id, sender_id, kind, body) values ($1, $2, 'user', 'entry') returning id", [general, alice]))[0].id;
+    const save = (msg, d, reading, sun = []) =>
+      service(({ q }) => q("select d::text from public.save_site_reading($1, $2, $3::jsonb, $4::jsonb) d", [msg, d, reading && JSON.stringify(reading), JSON.stringify(sun)])).then((r) => r.map((x) => x.d).sort());
+    const read = (d = day) => service(({ one }) => one("select public.site_report_data($1) as v", [d])).then((r) => r?.v ?? null);
+    const post = (n, d = day) => service(({ one }) => one("select public.post_site_report($1, 'Report', $2::jsonb) as id", [d, card(n)])).then((r) => r.id);
+
+    await check("sites daily report: members can't read or post it directly; no channel, no post", async () => {
+      for (const t of ["site_day_readings", "site_day_insolation", "site_report_channel"]) await expectError(as(admin, ({ q }) => q(`select * from public.${t}`)), /permission denied/);
+      await expectError(as(admin, ({ q }) => q("select public.set_site_report_channel($1)", [general])), /permission denied/);
+      await expectError(as(alice, ({ q }) => q("select public.post_site_report('2026-12-25', 'x', '{}'::jsonb)")), /permission denied/);
+      assert((await read()) === null && (await post(1)) === null, "worked without a channel");
+    });
+
+    await check("sites daily report: one post a day, updated in place, follows corrections and deletions", async () => {
+      const hook = (await service(({ one }) => one("select public.set_site_report_channel($1, $2) as id", [general, admin]))).id;
+      assert((await service(({ one }) => one("select public.set_site_report_channel($1) as id", [general]))).id === hook, "made twice");
+      const [m1, m2] = [await entry(), await entry()];
+      assert((await save(m1, day, { site: "sadas", kwh: 100 }, [{ site: "sadas", value: 3.1 }])).join() === day, "day not returned");
+      await save(m2, day, { site: "suaap", kwh: 50 });
+      let v = await read();
+      assert(!v.posted && v.readings.length === 2 && Number(v.insolation.sadas) === 3.1, JSON.stringify(v));
+      const id = await post(1);
+      assert((await post(2)) === id && (await read()).posted, "not updated in place");
+      const c = (await rows("select payload, source from public.message_cards where message_id = $1", [id]))[0];
+      assert(c.payload.rows[0][0] === "2" && c.source === "Sites daily report", JSON.stringify(c));
+      const stamp = async () => String((await rows("select edited_at from public.messages where id = $1", [id]))[0].edited_at);
+      const before = await stamp();
+      await post(2);
+      assert((await stamp()) === before, "marked as edited without a change");
+      // A correction to another day changes both days.
+      assert((await save(m2, "2026-12-24", { site: "suaap", kwh: 55 })).join() === `2026-12-24,${day}`, "moved day");
+      assert((await read()).readings.length === 1 && (await read("2026-12-24")).readings.length === 1, "not moved");
+      // An insolation form with the box emptied takes its reading out.
+      const m3 = await entry();
+      await save(m3, day, null, [{ site: "bassi", value: 2.8 }]);
+      await save(m3, day, null, [{ site: "bassi", value: null }]);
+      assert(!("bassi" in (await read()).insolation), "reading kept");
+      await rows("update public.messages set deleted_at = now() where id = $1", [m1]);
+      assert((await read()).readings.length === 0, "deleted entry counted");
+      // Removing the webhook in the channel stops the report.
+      await as(manager, ({ q }) => q("select public.revoke_incoming_webhook($1)", [hook]));
+      assert((await read()) === null && (await post(3)) === null, "still on");
+    });
+  }
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     process.exitCode = 1;

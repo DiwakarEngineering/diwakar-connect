@@ -11,6 +11,13 @@ const TONES = {
   warn: "bg-warning-50 text-warning-700",
   bad: "bg-danger-50 text-danger-700",
 } as const;
+/** The all-sites daily report ("style": "report"): whole rows coloured, as in the O&M team's sheet. */
+const ROW_TONES = {
+  good: "bg-[#C6F2D6]",
+  warn: "bg-[#FFEC99]",
+  bad: "bg-[#FFD6D6]",
+  total: "bg-[#D2EFE9] font-bold",
+} as const;
 const PREVIEW_ROWS = 10;
 const ALIGN = {
   left: "text-left",
@@ -42,7 +49,9 @@ export function TableCardView({
   const { push } = useToast();
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState<"excel" | "snapshot" | null>(null);
-  const rows = all ? card.rows : card.rows.slice(0, PREVIEW_ROWS);
+  const report = card.style === "report";
+  const flagged = new Set((card.flags ?? []).map(([r, c]) => `${r}:${c}`));
+  const rows = all || report ? card.rows : card.rows.slice(0, PREVIEW_ROWS);
   const align = (i: number) => card.columns[i]?.align ?? "left";
   const note = `System-generated report from ${source}, shared in Diwakar Connect.`;
 
@@ -135,7 +144,7 @@ export function TableCardView({
         </div>
 
         {card.summary?.length ? (
-          <dl className="grid grid-cols-2 gap-2 border-b border-line px-3.5 py-2.5 sm:grid-cols-4">
+          <dl className={clsx("grid grid-cols-2 gap-2 border-b border-line px-3.5 py-2.5", card.summary.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4")}>
             {card.summary.map((s) => (
               <div
                 key={s.label}
@@ -155,7 +164,7 @@ export function TableCardView({
           </dl>
         ) : null}
 
-        <div className="max-h-[480px] overflow-auto">
+        <div className={clsx("overflow-auto", report ? "max-h-[640px]" : "max-h-[480px]")}>
           <table className="w-max min-w-full border-collapse text-xs">
             <thead className="sticky top-0 z-[1]">
               <tr>
@@ -164,7 +173,8 @@ export function TableCardView({
                     key={i}
                     scope="col"
                     className={clsx(
-                      "whitespace-nowrap border border-brand-700 bg-brand-600 px-2 py-1.5 font-semibold text-white",
+                      "border px-2 py-1.5 font-semibold text-white",
+                      report ? "min-w-[64px] max-w-[110px] border-[#153747] bg-[#153747] align-middle leading-tight" : "whitespace-nowrap border-brand-700 bg-brand-600",
                       ALIGN[align(i)],
                     )}
                   >
@@ -185,19 +195,25 @@ export function TableCardView({
                 </tr>
               ) : (
                 rows.map((r, ri) => (
-                  <tr key={ri} className={ri % 2 ? "bg-canvas" : "bg-white"}>
+                  <tr key={ri} className={card.rowTones?.[ri] ? ROW_TONES[card.rowTones[ri]] : ri % 2 ? "bg-canvas" : "bg-white"}>
                     {card.columns.map((_, ci) => {
                       const v = r[ci] ?? "";
-                      const tone = card.tones?.[v];
+                      // In a coloured row the row says it already.
+                      const tone = card.rowTones?.[ri] ? undefined : card.tones?.[v];
                       return (
                         <td
                           key={ci}
                           className={clsx(
-                            "border border-line px-2 py-1 text-ink-800",
+                            "border px-2",
+                            report ? "border-white/60 py-1.5" : "border-line py-1",
+                            flagged.has(`${ri}:${ci}`) ? "text-[#B93A05]" : "text-ink-800",
+                            card.columns[ci]?.bold && card.rowTones?.[ri] !== "total" && "font-semibold",
                             ALIGN[align(ci)],
                             ci === card.columns.length - 1 &&
                               card.columns.length > 3
-                              ? "min-w-[180px] max-w-[320px]"
+                              ? report
+                                ? "min-w-[260px] max-w-[360px]"
+                                : "min-w-[180px] max-w-[320px]"
                               : "whitespace-nowrap",
                             align(ci) === "right" && "tabular-nums",
                           )}
@@ -226,10 +242,9 @@ export function TableCardView({
 
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-3.5 py-2 text-xs text-ink-500">
           <span className="min-w-0 flex-1">
-            {card.rows.length} {card.rows.length === 1 ? "row" : "rows"}
-            {card.footer ? ` · ${card.footer}` : ""}
+            {report && card.footer ? card.footer : `${card.rows.length} ${card.rows.length === 1 ? "row" : "rows"}${card.footer ? ` · ${card.footer}` : ""}`}
           </span>
-          {card.rows.length > PREVIEW_ROWS ? (
+          {card.rows.length > PREVIEW_ROWS && !report ? (
             <button
               type="button"
               onClick={() => setAll((v) => !v)}

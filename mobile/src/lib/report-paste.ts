@@ -11,9 +11,11 @@
  * matched to fields by their type, id and label (e.g. a number field labelled
  * "INV-01"), not by fixed ids.
  *
- * Self-contained on purpose: the phone app uses a copy of this file
+ * The phone app uses a copy of this file and of site-reasons.ts
  * (mobile/src/lib/report-paste.ts, kept in step by `npm run sync-shared` in mobile/).
  */
+
+import { chosenSite, reasonFor, siteKey, withoutTimes } from "@/lib/site-reasons";
 
 export type TimeRange = { from: string; to: string };
 export type PasteValue = string | number | boolean | null | TimeRange[];
@@ -383,10 +385,21 @@ export function fillFromReport(fields: PasteField[], current: PasteValues, repor
   }
   const outages = inputs.find((f) => f.type === "timeranges" && !used.has(f.id!));
   if (outages && report.outages.length) set(outages, report.outages);
-  else if (outages && (grid || plant)) notes.push(`${outages.label}: no "from – to" times in the report (e.g. 09:54 to 10:14), please add them`);
+  else if (outages && (grid || plant)) {
+    const said = [grid, plant].filter((t) => t && /\d/.test(t) && withoutTimes(t) !== t).join(". ");
+    notes.push(`${outages.label}: no "from – to" times in the report${said ? ` (it says "${said.slice(0, 120)}")` : " (e.g. 09:54 to 10:14)"}, please add them`);
+  }
   const reason = find(["textarea", "text"], /reason|cause|failure|trip/);
-  const why = [grid && `Grid failure: ${grid}`, plant && `Plant trip: ${plant}`].filter(Boolean).join(". ");
-  if (reason && why) set(reason, grid && !plant ? grid : plant && !grid ? plant : why);
+  // The times have their own boxes, so they stay out of the reason. A plain "supply off" (or no
+  // reason at all) becomes the site's usual reason, as in the daily report sheet.
+  const site = (siteField && chosenSite(siteField, values)) || siteKey(report.site);
+  const gridWhy = grid ? reasonFor("grid", site, grid) : "";
+  const plantWhy = plant ? reasonFor("plant", site, plant) : "";
+  const why = [gridWhy && `Grid failure: ${gridWhy}`, plantWhy && `Plant trip: ${plantWhy}`].filter(Boolean).join(". ");
+  if (reason && (grid || plant)) {
+    if (why) set(reason, gridWhy && !plantWhy ? gridWhy : plantWhy && !gridWhy ? plantWhy : why);
+    else notes.push(`${reason.label}: not in the report, please choose it`);
+  }
 
   // Everything else goes in the remarks, so nothing from the report is lost.
   const remarksField = find(["textarea", "text"], /remark|note|comment/);
