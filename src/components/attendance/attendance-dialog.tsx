@@ -10,7 +10,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
-import { clockAt, hours, indiaDay, NOTICE_LABEL, noticeLabel, STATUS_LABEL, type AttendanceStatus, type Half, type NoticeKind } from "@/lib/attendance";
+import { clock, clockAt, hours, indiaDay, NOTICE_LABEL, noticeLabel, STATUS_LABEL, type AttendanceStatus, type Half, type NoticeKind } from "@/lib/attendance";
 import { friendlyError } from "@/lib/errors";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -150,7 +150,7 @@ function Register({ conversationId, channelName }: { conversationId: string; cha
         <p className="text-sm text-ink-700" role="status">
           <span className="font-semibold">{longDay(day)}</span>
           {day > today ? "" : expected === 0 ? " · no attendance needed" : ` · ${here} of ${expected} at work (${Math.round((here / expected) * 100)}%)`}
-          {` · Present ${count("present")} · Late ${count("late")} · Half day ${count("half_day")} · Leave ${count("leave")} · Absent ${count("absent")} · Not marked ${rows.filter((r) => !r.status && !r.day_off).length}`}
+          {` · Present ${count("present")} ${count("late") ? ` · Late ${count("late")}` : ""} · Half day ${count("half_day")} · Leave ${count("leave")} · Absent ${count("absent")} · Not marked ${rows.filter((r) => !r.status && !r.day_off).length}`}
         </p>
       ) : null}
       {rows === null ? (
@@ -239,7 +239,7 @@ function Correction({ conversationId, row, onCancel, onSaved }: { conversationId
       <div className="grid gap-3 sm:grid-cols-[9rem_1fr]">
         <Field label="Change to">
           <Select value={status} onChange={(e) => setStatus(e.target.value as AttendanceStatus)}>
-            {(Object.keys(STATUS_LABEL) as AttendanceStatus[]).map((s) => (
+            {(Object.keys(STATUS_LABEL) as AttendanceStatus[]).filter((s) => s !== "late" || row.status === "late").map((s) => (
               <option key={s} value={s}>
                 {STATUS_LABEL[s]}
               </option>
@@ -263,8 +263,8 @@ function Correction({ conversationId, row, onCancel, onSaved }: { conversationId
 }
 
 type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[]; officeFrom: string; officeUntil: string; short: number; times: number; halfAt: string };
-// The times proposed in the Suite and Connect roadmap; HR can change them here.
-const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "10:15", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4, halfAt: "14:00" };
+// The check-in times are set in the database; HR can change the others here.
+const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "11:00", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4, halfAt: "14:00" };
 
 function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: () => void }) {
   const { push } = useToast();
@@ -331,7 +331,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
     push({ tone: "success", title: form.enabled ? "Attendance rules saved" : "Attendance is off in this channel" });
     onSaved();
   }
-  const time = (label: string, key: "from" | "present" | "late" | "outFrom" | "outUntil" | "officeFrom" | "officeUntil" | "halfAt") => (
+  const time = (label: string, key: "outFrom" | "outUntil" | "officeFrom" | "officeUntil" | "halfAt") => (
     <Field label={label}>
       <Input type="time" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
     </Field>
@@ -344,13 +344,8 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
         checked={form.enabled}
         onChange={(enabled) => set({ enabled })}
         label="Attendance is marked in this channel"
-        description="A member's first message in the check-in window marks them for the day. Times are India time."
+        description={`A member's first message between ${clock(form.from)} and ${clock(form.late)} marks them Present. Times are India time.`}
       />
-      <div className="grid gap-3 sm:grid-cols-3">
-        {time("Check-in opens", "from")}
-        {time("Present until", "present")}
-        {time("Late until", "late")}
-      </div>
       <Switch checked={form.out} onChange={(out) => set({ out })} label="Record check-out" description="The first message in this window records when the person left. It is never required." />
       {form.out ? (
         <div className="grid gap-3 sm:grid-cols-3">
@@ -446,6 +441,8 @@ function monthTable(rows: RegisterRow[], month: string, channelName: string) {
   const days = Array.from(new Set(rows.map((r) => r.day))).sort();
   const people = new Map<string, RegisterRow[]>();
   for (const r of rows) people.set(r.user_id, [...(people.get(r.user_id) ?? []), r]);
+  // Days from before Late was dropped.
+  const late = rows.some((r) => r.status === "late");
   const title = new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
   return {
     sheetName: `Attendance ${month}`,
@@ -455,7 +452,7 @@ function monthTable(rows: RegisterRow[], month: string, channelName: string) {
       { header: "Name" },
       { header: "Department" },
       ...days.map((d) => ({ header: String(Number(d.slice(8))), align: "center" as const })),
-      ...["Present", "Late", "Half day", "Leave", "Absent", "Not marked", "Came late or left early"].map((header) => ({ header, align: "right" as const })),
+      ...["Present", ...(late ? ["Late"] : []), "Half day", "Leave", "Absent", "Not marked", "Came late or left early"].map((header) => ({ header, align: "right" as const })),
     ],
     rows: Array.from(people.values()).map((list) => {
       const byDay = new Map(list.map((r) => [r.day, r]));
@@ -470,7 +467,7 @@ function monthTable(rows: RegisterRow[], month: string, channelName: string) {
           return r?.notices?.some((n) => n.kind === "late_in" || n.kind === "early_out") ? `${status}*` : status;
         }),
         total("present"),
-        total("late"),
+        ...(late ? [total("late")] : []),
         total("half_day"),
         total("leave"),
         total("absent"),
@@ -479,6 +476,6 @@ function monthTable(rows: RegisterRow[], month: string, channelName: string) {
       ];
     }),
     tones: { L: "warn" as const, A: "bad" as const, P: "good" as const, "P*": "good" as const, "L*": "warn" as const },
-    footer: "P present · L late · HD half day · LV leave · A absent · * came late or left early with a message · – not needed (day off, still to come, or before attendance started) · empty: not marked. Times and corrections are in Diwakar Connect.",
+    footer: `P present${late ? " · L late" : ""} · HD half day · LV leave · A absent · * came late or left early with a message · – not needed (day off, still to come, or before attendance started) · empty: not marked. Times and corrections are in Diwakar Connect.`,
   };
 }
