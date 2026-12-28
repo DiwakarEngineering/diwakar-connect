@@ -642,6 +642,7 @@ export type Database = {
           office_end?: string;
           short_minutes?: number;
           short_per_month?: number;
+          half_day_at?: string;
           updated_by: string | null;
           created_at: string;
           updated_at: string;
@@ -663,6 +664,7 @@ export type Database = {
           p_office_end?: string;
           p_short_minutes?: number;
           p_short_per_month?: number;
+          p_half_day_at?: string;
         };
         Returns: undefined;
       };

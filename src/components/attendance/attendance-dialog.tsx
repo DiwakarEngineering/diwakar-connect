@@ -262,9 +262,9 @@ function Correction({ conversationId, row, onCancel, onSaved }: { conversationId
   );
 }
 
-type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[]; officeFrom: string; officeUntil: string; short: number; times: number };
+type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[]; officeFrom: string; officeUntil: string; short: number; times: number; halfAt: string };
 // The times proposed in the Suite and Connect roadmap; HR can change them here.
-const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "10:15", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4 };
+const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "10:15", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4, halfAt: "14:00" };
 
 function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: () => void }) {
   const { push } = useToast();
@@ -273,6 +273,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
   const [wasOn, setWasOn] = useState(false);
   // The database has the notices update: its rules can be shown and saved.
   const [withNotices, setWithNotices] = useState(true);
+  const [withHalfAt, setWithHalfAt] = useState(true);
   const [holiday, setHoliday] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -287,10 +288,11 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
         const s = data?.[0];
         setWasOn(!!s?.enabled);
         setWithNotices(!s || s.office_start !== undefined);
+        setWithHalfAt(!s || s.half_day_at !== undefined);
         const hm = (t: string) => t.slice(0, 5);
         setForm(
           s
-            ? { enabled: s.enabled, from: hm(s.checkin_from), present: hm(s.present_until), late: hm(s.late_until), out: s.checkout_enabled, outFrom: hm(s.checkout_from), outUntil: hm(s.checkout_until), days: s.work_days, holidays: s.holidays, officeFrom: hm(s.office_start ?? PROPOSED.officeFrom), officeUntil: hm(s.office_end ?? PROPOSED.officeUntil), short: s.short_minutes ?? PROPOSED.short, times: s.short_per_month ?? PROPOSED.times }
+            ? { enabled: s.enabled, from: hm(s.checkin_from), present: hm(s.present_until), late: hm(s.late_until), out: s.checkout_enabled, outFrom: hm(s.checkout_from), outUntil: hm(s.checkout_until), days: s.work_days, holidays: s.holidays, officeFrom: hm(s.office_start ?? PROPOSED.officeFrom), officeUntil: hm(s.office_end ?? PROPOSED.officeUntil), short: s.short_minutes ?? PROPOSED.short, times: s.short_per_month ?? PROPOSED.times, halfAt: hm(s.half_day_at ?? PROPOSED.halfAt) }
             : PROPOSED,
         );
       });
@@ -320,6 +322,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
       p_work_days: form.days,
       p_holidays: holidays,
       ...(withNotices ? { p_office_start: form.officeFrom, p_office_end: form.officeUntil, p_short_minutes: form.short, p_short_per_month: form.times } : {}),
+      ...(withHalfAt ? { p_half_day_at: form.halfAt } : {}),
     });
     setBusy(false);
     if (e) return setError(friendlyError(e));
@@ -328,7 +331,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
     push({ tone: "success", title: form.enabled ? "Attendance rules saved" : "Attendance is off in this channel" });
     onSaved();
   }
-  const time = (label: string, key: "from" | "present" | "late" | "outFrom" | "outUntil" | "officeFrom" | "officeUntil") => (
+  const time = (label: string, key: "from" | "present" | "late" | "outFrom" | "outUntil" | "officeFrom" | "officeUntil" | "halfAt") => (
     <Field label={label}>
       <Input type="time" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
     </Field>
@@ -357,9 +360,10 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
       ) : null}
       {withNotices ? (
         <div>
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-3">
             {time("Office opens", "officeFrom")}
             {time("Office closes", "officeUntil")}
+            {withHalfAt ? time("Half day changes at", "halfAt") : null}
             <Field label="Late or early by up to">
               <Select value={String(form.short)} onChange={(e) => set({ short: Number(e.target.value) })}>
                 {Array.from(new Set([30, 60, 90, 120, 150, 180, 240, form.short]))
@@ -375,7 +379,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
               <Input type="number" min={0} max={31} value={form.times} onChange={(e) => set({ times: Math.min(31, Math.max(0, Math.round(Number(e.target.value)))) })} />
             </Field>
           </div>
-          <p className="mt-1.5 text-xs text-ink-500">Coming late and leaving early are counted together. A half day starts or ends in the middle of the office hours.</p>
+          <p className="mt-1.5 text-xs text-ink-500">Coming late and leaving early are counted together.</p>
         </div>
       ) : null}
       <fieldset>

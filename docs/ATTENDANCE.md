@@ -29,7 +29,7 @@ of the app:
 | `Coming late on 29 Dec 2026. I will reach the office at 12:00 PM. Reason: Doctor visit` or `I will come to office at 12` | Arriving by that time (plus the usual 15 minutes) is Present |
 | `Leaving early on 29 Dec 2026. I will leave the office at 5:00 PM.` or `I will leave early at 5` | Check-out opens 15 minutes before that time |
 | `Half day on 29 Dec 2026, first half off.` or `second half off` | Register: Half day |
-| `Leave on 29 Dec 2026.` or `Leave from 29 Dec 2026 to 31 Dec 2026.` | Register: Leave on each working day |
+| `Leave on 29 Dec 2026.`, `Leave on 28 and 29 Dec 2026.` or `Leave on 28 to 31 Dec 2026.` | Register: Leave on each working day |
 
 - Coming late and leaving early are counted together: **4 times a month, up to 2 hours
   each**. HR can change this, and the office hours (10:00 AM to 7:00 PM), in the rules.
@@ -41,7 +41,7 @@ of the app:
   Check-in opens an hour before the time they gave.
 - The newest message counts if someone sends two for the same day. Until its time comes
   it can be cancelled in the same window; after that only HR can change it.
-- A half day starts or ends in the middle of the office hours (2:30 PM).
+- A half day starts or ends at 2:00 PM. HR can change this in the rules.
 - Leave and half days are marked without an approval step. HR can **Correct** the day.
 
 The server's clock and India time decide, not the phone's clock.
@@ -50,7 +50,8 @@ The server's clock and India time decide, not the phone's clock.
 
 1. Apply `supabase/migrations/20261226000100_attendance.sql`. Until then nothing
    changes in Connect. For late, early, half day and leave messages also apply
-   `supabase/migrations/20261229000100_attendance_notices.sql`.
+   `supabase/migrations/20261229000100_attendance_notices.sql` and then
+   `20261229000200_half_day_and_leave_days.sql`.
 2. Create a team for the office (or use one), with the staff as members and HR
    as team owner. Add a channel, for example **Attendance**.
 3. An administrator opens the channel's menu in the Teams list → **Attendance**,
@@ -64,6 +65,7 @@ The server's clock and India time decide, not the phone's clock.
 | Late until | 11:00 AM |
 | Check-out | 5:30 PM to 8:00 PM, optional |
 | Office hours | 10:00 AM to 7:00 PM |
+| Half day changes at | 2:00 PM |
 | Late or early | up to 2 hours, 4 times a month |
 | Working days | Monday to Saturday |
 | Holidays | none; add the year's list |

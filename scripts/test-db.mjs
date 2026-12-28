@@ -1495,9 +1495,17 @@ async function main() {
       await is("Tomorrow I will be on leave\nReason - fever", "leave|2026-12-29||||fever");
       await is("I’ll be leaving early today at 5:15 pm", "early_out|2026-12-28||17:15");
       await is("on leave from 29th to 31st december", "leave|2026-12-29|2026-12-31");
+      const days = async (text, want) => { const n = await read(text); const got = n.error ?? [n.day, n.day_to, (n.days ?? []).map((d) => d.slice(8)).join()].join(" "); assert(got === want, `${text}: ${got}`); };
+      await days("Leave on 28 and 29 Dec 2026. Reason: Family function on 3 and 4 Jan", "2026-12-28 2026-12-29 28,29");
+      await days("Leave on 28 to 31 Dec 2026.", "2026-12-28 2026-12-31 ");
+      await days("Leave on 31 Dec 2026 and 1 Jan 2027.", "2026-12-31 2027-01-01 31,01");
+      await days("Leave on 30 Dec 2026 to 2 Jan 2027.", "2026-12-30 2027-01-02 ");
+      await days("I need to take leave on 28th, 29th and 31st december", "2026-12-28 2026-12-31 28,29,31");
+      await days("i want leave today and tomorrow", "2026-12-28 2026-12-29 28,29");
+      await days("Leave from 28 Dec, 2026 to 30 Dec, 2026", "2026-12-28 2026-12-30 ");
       await is("Leave on 2 Jan", "leave|2027-01-02");
       await is("Leave from 30/12/2026 to 02-01-27", "leave|2026-12-30|2027-01-02");
-      for (const text of ["I am coming late due to traffic", "Half day today", "Leave from 31 Feb 2027 to 2 Mar 2027", "on leave for 3 days from 29 Dec", "Leave on 29 and 31 Dec", "Coming late at 45"]) await is(text, "error");
+      for (const text of ["I am coming late due to traffic", "Half day today", "Leave from 31 Feb 2027 to 2 Mar 2027", "on leave for 3 days from 29 Dec", "Leave on 29", "leave on 28 and 29", "Half day on 29 and 30 Dec, first half off", "Coming late at 45"]) await is(text, "error");
       for (const text of ["Present", "Good morning, reached office", "Leaving for the day", "Leave the file on my desk", "Leave policy for 2027 is attached", "I left early yesterday", "Going to Bhojusar site", "Reached at 10", "He is on leave today", "Is the office open at 12?", ""]) await is(text, null);
     });
 
@@ -1567,19 +1575,36 @@ async function main() {
       assert((await notice(alice, "2027-02-03 09:00", "Half day today, first half off. Reason: Bank")) === "half_day", "half day");
       assert((await record(alice, "2027-02-03")).status === "half_day", "not in the register");
       assert((await mark(alice, "2027-02-03 10:00:00")) === "too_early", "the first half is off");
-      assert((await mark(alice, "2027-02-03 14:35:00")) === "present", "arrived at 2:35 PM");
+      assert((await mark(alice, "2027-02-03 14:10:00")) === "present", "arrived at 2:10 PM");
       const r = await record(alice, "2027-02-03");
       assert(r.status === "half_day" && r.check_in_at, JSON.stringify(r));
       await mark(bob, "2027-02-03 10:00:00");
       assert((await notice(bob, "2027-02-03 11:00", "Half day today, second half off")) === "half_day", "bob");
-      assert((await record(bob, "2027-02-03")).status === "half_day" && (await mark(bob, "2027-02-03 14:31:00")) === "checked_out", "bob leaves at 2:31 PM");
+      assert((await record(bob, "2027-02-03")).status === "half_day" && (await mark(bob, "2027-02-03 14:01:00")) === "checked_out", "bob leaves at 2:01 PM");
       // Friday to Tuesday, with a Sunday between
       assert((await notice(alice, "2027-02-03 15:00", "Leave from 5 Feb 2027 to 9 Feb 2027. Reason: Wedding")) === "leave", "leave");
       const days = (await rows("select day::text as d from public.attendance_records where user_id = $1 and status = 'leave' order by day", [alice])).map((x) => x.d.slice(8)).join();
       assert(days === "05,06,08,09", days);
       assert((await mark(alice, "2027-02-05 10:00:00")) === "already", "a message on leave marked attendance");
+      assert((await notice(alice, "2027-02-03 15:01", "Leave on 15 and 17 Feb 2027.")) === "leave" && (await record(alice, "2027-02-17")).status === "leave" && !(await record(alice, "2027-02-16")), "only the named days");
       assert((await notice(alice, "2027-02-03 15:05", "Leaving early on 9 Feb 2027 at 5 PM")) === "early_out" && !(await record(alice, "2027-02-09")), "the newest notice counts");
       await as(manager, ({ q }) => q("select public.correct_attendance($1, $2, (now() at time zone 'Asia/Kolkata')::date, 'half_day', 'x')", [conv, bob]));
+    });
+
+    await check("after HR sets the day: leaving early still counts for someone at work, nothing else does", async () => {
+      await clear();
+      const day = (await rows("select (now() at time zone 'Asia/Kolkata')::date::text as d"))[0].d;
+      await db.query("update public.attendance_settings set work_days = '{1,2,3,4,5,6,7}', holidays = '{}' where conversation_id = $1", [conv]);
+      const fix = (status) => as(manager, ({ q }) => q("select public.correct_attendance($1, $2, $3, $4, 'was at work')", [conv, alice, day, status]));
+      assert((await notice(alice, `${day} 09:00`, "I am on leave today")) === "leave", "leave");
+      await fix("leave");
+      assert((await active(alice, day)).length === 1 && (await notice(alice, `${day} 15:55`, "I will leave early at 5")) === "refused", "early on a leave set by HR");
+      await fix("present");
+      assert((await active(alice, day)).length === 0, "the leave message still counts");
+      assert((await notice(alice, `${day} 15:55`, "Half day today, second half off")) === "refused", "a half day undid HR's correction");
+      assert((await notice(alice, `${day} 15:55`, "Leaving early today at 5 PM")) === "early_out", "leaving early");
+      assert((await record(alice, day)).status === "present", "HR's status changed");
+      await save(manager);
     });
 
     await check("a real notice shows for its sender and in the register, can be cancelled in time, and HR can remove it", async () => {
