@@ -10,7 +10,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
-import { clockAt, hours, indiaDay, STATUS_LABEL, type AttendanceStatus } from "@/lib/attendance";
+import { clockAt, hours, indiaDay, NOTICE_LABEL, noticeLabel, STATUS_LABEL, type AttendanceStatus, type Half, type NoticeKind } from "@/lib/attendance";
 import { friendlyError } from "@/lib/errors";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -26,11 +26,15 @@ type RegisterRow = {
   check_out_at: string | null;
   corrected_by_name: string | null;
   correction_note: string | null;
+  /** Missing before the attendance notices database update. */
+  notices?: { id: string; kind: NoticeKind; at: string | null; half: Half | null; reason: string | null }[];
+  short_used?: number;
+  short_per_month?: number;
 };
 type Tab = "register" | "rules";
 
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const TONE = { present: "success", late: "warning", leave: "info", absent: "danger" } as const;
+const TONE = { present: "success", late: "warning", half_day: "info", leave: "info", absent: "danger" } as const;
 const longDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 /** The attendance register, corrections and rules of a channel. Team owners (HR) and administrators only. */
@@ -100,9 +104,18 @@ function Register({ conversationId, channelName }: { conversationId: string; cha
   }, [load]);
 
   const rows = loaded?.day === day ? loaded.rows : null;
+  const [removing, setRemoving] = useState<string | null>(null);
   const count = (s: AttendanceStatus) => rows?.filter((r) => r.status === s).length ?? 0;
-  const here = count("present") + count("late");
+  const here = count("present") + count("late") + (rows?.filter((r) => r.status === "half_day" && r.check_in_at).length ?? 0);
   const expected = rows?.filter((r) => r.status || !r.day_off).length ?? 0;
+
+  async function removeNotice(id: string) {
+    setRemoving(id);
+    const { error: e } = await getSupabaseBrowserClient().rpc("cancel_attendance_notice", { p_notice_id: id });
+    setRemoving(null);
+    if (e) return setError(friendlyError(e));
+    await load();
+  }
 
   async function exportMonth() {
     setExporting(true);
@@ -125,7 +138,7 @@ function Register({ conversationId, channelName }: { conversationId: string; cha
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Day" className="w-44">
-          <Input type="date" value={day} max={today} onChange={(e) => e.target.value && e.target.value <= today && setDay(e.target.value)} />
+          <Input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} />
         </Field>
         <div className="flex-1" />
         <Button loading={exporting} onClick={() => void exportMonth()}>
@@ -136,8 +149,8 @@ function Register({ conversationId, channelName }: { conversationId: string; cha
       {rows ? (
         <p className="text-sm text-ink-700" role="status">
           <span className="font-semibold">{longDay(day)}</span>
-          {expected === 0 ? " · no attendance needed" : ` · ${here} of ${expected} at work (${Math.round((here / expected) * 100)}%)`}
-          {` · Present ${count("present")} · Late ${count("late")} · Leave ${count("leave")} · Absent ${count("absent")} · Not marked ${rows.filter((r) => !r.status && !r.day_off).length}`}
+          {day > today ? "" : expected === 0 ? " · no attendance needed" : ` · ${here} of ${expected} at work (${Math.round((here / expected) * 100)}%)`}
+          {` · Present ${count("present")} · Late ${count("late")} · Half day ${count("half_day")} · Leave ${count("leave")} · Absent ${count("absent")} · Not marked ${rows.filter((r) => !r.status && !r.day_off).length}`}
         </p>
       ) : null}
       {rows === null ? (
@@ -159,16 +172,33 @@ function Register({ conversationId, channelName }: { conversationId: string; cha
                       .filter(Boolean)
                       .join(" · ")}
                   </div>
+                  {r.notices?.map((n) => {
+                    const short = n.kind === "late_in" || n.kind === "early_out";
+                    return (
+                      <div key={n.id} className="text-xs text-ink-700">
+                        <span className="font-medium">{noticeLabel(n)}</span>
+                        {n.reason ? ` · ${n.reason}` : ""}
+                        {short ? ` · ${r.short_used} of ${r.short_per_month} used this month` : ""}
+                        {short ? (
+                          <button type="button" disabled={removing === n.id} aria-label={`Remove ${NOTICE_LABEL[n.kind].toLowerCase()} of ${r.display_name}`} onClick={() => void removeNotice(n.id)} className="ml-2 font-medium text-brand-700 hover:underline disabled:opacity-50">
+                            Remove
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                   {r.correction_note ? (
                     <div className="text-xs text-ink-500">
                       Corrected{r.corrected_by_name ? ` by ${r.corrected_by_name}` : ""}: {r.correction_note}
                     </div>
                   ) : null}
                 </div>
-                <Badge tone={r.status ? TONE[r.status] : "neutral"}>{r.status ? STATUS_LABEL[r.status] : r.day_off ? "Not needed" : "Not marked"}</Badge>
-                <Button size="sm" variant="ghost" aria-label={`Correct ${r.display_name}`} onClick={() => setFixing(fixing === r.user_id ? null : r.user_id)}>
-                  Correct
-                </Button>
+                <Badge tone={r.status ? TONE[r.status] : "neutral"}>{r.status ? STATUS_LABEL[r.status] : day > today ? "To come" : r.day_off ? "Not needed" : "Not marked"}</Badge>
+                {day <= today ? (
+                  <Button size="sm" variant="ghost" aria-label={`Correct ${r.display_name}`} onClick={() => setFixing(fixing === r.user_id ? null : r.user_id)}>
+                    Correct
+                  </Button>
+                ) : null}
               </div>
               {fixing === r.user_id ? (
                 <Correction
@@ -232,15 +262,17 @@ function Correction({ conversationId, row, onCancel, onSaved }: { conversationId
   );
 }
 
-type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[] };
+type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[]; officeFrom: string; officeUntil: string; short: number; times: number };
 // The times proposed in the Suite and Connect roadmap; HR can change them here.
-const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "10:15", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [] };
+const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "10:15", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4 };
 
 function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: () => void }) {
   const { push } = useToast();
   const { isAdmin } = useSession();
   const [form, setForm] = useState<RulesForm | null>(null);
   const [wasOn, setWasOn] = useState(false);
+  // The database has the notices update: its rules can be shown and saved.
+  const [withNotices, setWithNotices] = useState(true);
   const [holiday, setHoliday] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -254,10 +286,11 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
         if (e) return setError(friendlyError(e));
         const s = data?.[0];
         setWasOn(!!s?.enabled);
+        setWithNotices(!s || s.office_start !== undefined);
         const hm = (t: string) => t.slice(0, 5);
         setForm(
           s
-            ? { enabled: s.enabled, from: hm(s.checkin_from), present: hm(s.present_until), late: hm(s.late_until), out: s.checkout_enabled, outFrom: hm(s.checkout_from), outUntil: hm(s.checkout_until), days: s.work_days, holidays: s.holidays }
+            ? { enabled: s.enabled, from: hm(s.checkin_from), present: hm(s.present_until), late: hm(s.late_until), out: s.checkout_enabled, outFrom: hm(s.checkout_from), outUntil: hm(s.checkout_until), days: s.work_days, holidays: s.holidays, officeFrom: hm(s.office_start ?? PROPOSED.officeFrom), officeUntil: hm(s.office_end ?? PROPOSED.officeUntil), short: s.short_minutes ?? PROPOSED.short, times: s.short_per_month ?? PROPOSED.times }
             : PROPOSED,
         );
       });
@@ -286,6 +319,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
       p_checkout_until: form.outUntil,
       p_work_days: form.days,
       p_holidays: holidays,
+      ...(withNotices ? { p_office_start: form.officeFrom, p_office_end: form.officeUntil, p_short_minutes: form.short, p_short_per_month: form.times } : {}),
     });
     setBusy(false);
     if (e) return setError(friendlyError(e));
@@ -294,7 +328,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
     push({ tone: "success", title: form.enabled ? "Attendance rules saved" : "Attendance is off in this channel" });
     onSaved();
   }
-  const time = (label: string, key: "from" | "present" | "late" | "outFrom" | "outUntil") => (
+  const time = (label: string, key: "from" | "present" | "late" | "outFrom" | "outUntil" | "officeFrom" | "officeUntil") => (
     <Field label={label}>
       <Input type="time" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
     </Field>
@@ -319,6 +353,29 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
         <div className="grid gap-3 sm:grid-cols-3">
           {time("Check-out from", "outFrom")}
           {time("Check-out until", "outUntil")}
+        </div>
+      ) : null}
+      {withNotices ? (
+        <div>
+          <div className="grid gap-3 sm:grid-cols-4">
+            {time("Office opens", "officeFrom")}
+            {time("Office closes", "officeUntil")}
+            <Field label="Late or early by up to">
+              <Select value={String(form.short)} onChange={(e) => set({ short: Number(e.target.value) })}>
+                {Array.from(new Set([30, 60, 90, 120, 150, 180, 240, form.short]))
+                  .sort((a, b) => a - b)
+                  .map((m) => (
+                    <option key={m} value={m}>
+                      {m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+            <Field label="Times a month">
+              <Input type="number" min={0} max={31} value={form.times} onChange={(e) => set({ times: Math.min(31, Math.max(0, Math.round(Number(e.target.value)))) })} />
+            </Field>
+          </div>
+          <p className="mt-1.5 text-xs text-ink-500">Coming late and leaving early are counted together. A half day starts or ends in the middle of the office hours.</p>
         </div>
       ) : null}
       <fieldset>
@@ -378,7 +435,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
   );
 }
 
-const SHORT = { present: "P", late: "L", leave: "LV", absent: "A" } as const;
+const SHORT = { present: "P", late: "L", half_day: "HD", leave: "LV", absent: "A" } as const;
 
 /** One row per person, one column per day, then the totals. */
 function monthTable(rows: RegisterRow[], month: string, channelName: string) {
@@ -394,7 +451,7 @@ function monthTable(rows: RegisterRow[], month: string, channelName: string) {
       { header: "Name" },
       { header: "Department" },
       ...days.map((d) => ({ header: String(Number(d.slice(8))), align: "center" as const })),
-      ...["Present", "Late", "Leave", "Absent", "Not marked"].map((header) => ({ header, align: "right" as const })),
+      ...["Present", "Late", "Half day", "Leave", "Absent", "Not marked", "Came late or left early"].map((header) => ({ header, align: "right" as const })),
     ],
     rows: Array.from(people.values()).map((list) => {
       const byDay = new Map(list.map((r) => [r.day, r]));
@@ -404,16 +461,20 @@ function monthTable(rows: RegisterRow[], month: string, channelName: string) {
         list[0]!.department ?? "",
         ...days.map((d) => {
           const r = byDay.get(d);
-          return r?.status ? SHORT[r.status] : r?.day_off ? "–" : "";
+          const status = r?.status ? SHORT[r.status] : r?.day_off ? "–" : "";
+          // With notice: "P*". The notices themselves are in the register.
+          return r?.notices?.some((n) => n.kind === "late_in" || n.kind === "early_out") ? `${status}*` : status;
         }),
         total("present"),
         total("late"),
+        total("half_day"),
         total("leave"),
         total("absent"),
         String(list.filter((r) => !r.status && !r.day_off).length),
+        String(list[0]!.short_used ?? 0),
       ];
     }),
-    tones: { L: "warn" as const, A: "bad" as const, P: "good" as const },
-    footer: "P present · L late · LV leave · A absent · – not needed (day off, or before attendance started) · empty: not marked. Times and corrections are in Diwakar Connect.",
+    tones: { L: "warn" as const, A: "bad" as const, P: "good" as const, "P*": "good" as const, "L*": "warn" as const },
+    footer: "P present · L late · HD half day · LV leave · A absent · * came late or left early with a message · – not needed (day off, still to come, or before attendance started) · empty: not marked. Times and corrections are in Diwakar Connect.",
   };
 }

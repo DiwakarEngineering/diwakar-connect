@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { AttendanceView } from "@/lib/attendance";
 
 /** Above the messages in the attendance channel: my day, and one button to mark it. */
-export function AttendanceBar({ view, canPost, onMark, onOpenRegister }: { view: AttendanceView; canPost: boolean; onMark: (action: "in" | "out") => Promise<unknown>; onOpenRegister?: () => void }) {
+export function AttendanceBar({ view, canPost, onMark, onOpenNotice, onOpenRegister }: { view: AttendanceView; canPost: boolean; onMark: (action: "in" | "out") => Promise<unknown>; onOpenNotice?: () => void; onOpenRegister?: () => void }) {
   const [busy, setBusy] = useState(false);
   const action = canPost ? view.action : null;
   async function mark() {
@@ -32,6 +32,11 @@ export function AttendanceBar({ view, canPost, onMark, onOpenRegister }: { view:
       {action ? (
         <Button size="sm" variant="primary" loading={busy} onClick={() => void mark()}>
           {action === "in" ? "Mark attendance" : "Check out"}
+        </Button>
+      ) : null}
+      {onOpenNotice && canPost ? (
+        <Button size="sm" onClick={onOpenNotice}>
+          Late, early or leave
         </Button>
       ) : null}
       {onOpenRegister ? (

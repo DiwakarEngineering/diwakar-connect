@@ -51,6 +51,7 @@ const loaders = {
   poll: () => import("@/components/polls/poll-dialog").then((m) => m.PollDialog),
   form: () => import("@/components/forms/app-form-dialog").then((m) => m.AppFormDialog),
   report: () => import("@/components/safety/report-dialog").then((m) => m.ReportDialog),
+  notice: () => import("@/components/attendance/notice-dialog").then((m) => m.NoticeDialog),
   attendance: () => import("@/components/attendance/attendance-dialog").then((m) => m.AttendanceDialog),
 };
 const ThreadPanel = dynamic(loaders.thread, { ssr: false });
@@ -65,6 +66,7 @@ const PollDialog = dynamic(loaders.poll, { ssr: false });
 const AppFormDialog = dynamic(loaders.form, { ssr: false });
 const ReportDialog = dynamic(loaders.report, { ssr: false });
 const AttendanceDialog = dynamic(loaders.attendance, { ssr: false });
+const NoticeDialog = dynamic(loaders.notice, { ssr: false });
 
 type Panel =
   | { type: "thread"; rootId: string }
@@ -230,6 +232,7 @@ function ReadyConversation({
   const oldestAt = api.store.timeline.length ? api.store.messages.get(api.store.timeline[0]!)?.created_at : undefined;
   const attendance = useChannelAttendance(meta.id, meta.kind === "channel", newestSaved, oldestAt);
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [noticeOpen, setNoticeOpen] = useState(false);
   const [reporting, setReporting] = useState<Message | null>(null);
   // A daily report pasted in the message box, to fill the form from.
   const [pastedReport, setPastedReport] = useState<string | null>(null);
@@ -522,6 +525,7 @@ function ReadyConversation({
             view={attendance.view}
             canPost={meta.canPost}
             onMark={(action) => api.send({ body: action === "in" ? "Present" : "Leaving for the day", mentions: [], replyToId: null, files: [] })}
+            onOpenNotice={attendance.attendance?.rules ? () => setNoticeOpen(true) : undefined}
             onOpenRegister={attendance.attendance?.can_manage ? () => setRegisterOpen(true) : undefined}
           />
         ) : null}
@@ -606,6 +610,17 @@ function ReadyConversation({
           />
         </WhenOpened>
         {reporting ? <ReportDialog messageId={reporting.id} onClose={() => setReporting(null)} /> : null}
+        {attendance.attendance?.rules ? (
+          <WhenOpened open={noticeOpen}>
+            <NoticeDialog
+              open={noticeOpen}
+              onClose={() => setNoticeOpen(false)}
+              attendance={attendance.attendance}
+              onSend={(body) => api.send({ body, mentions: [], replyToId: null, files: [] })}
+              onChanged={attendance.reload}
+            />
+          </WhenOpened>
+        ) : null}
         <WhenOpened open={registerOpen}>
           <AttendanceDialog
             open={registerOpen}

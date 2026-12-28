@@ -4,7 +4,7 @@ import { CalendarCheck } from "lucide-react-native";
 import { useCachedState } from "@/lib/session-cache";
 import { supabase } from "@/lib/supabase";
 import { colors } from "@/theme";
-import { attendanceView, indiaDay, markLabel, type AttendanceMark, type AttendanceView, type ChannelAttendance } from "./attendance-logic";
+import { attendanceView, indiaDay, markLabel, noticeMarkLabel, type AttendanceMark, type AttendanceView, type ChannelAttendance } from "./attendance-logic";
 
 /** Before the first answer; null = this channel has no attendance (most channels). */
 type Known = ChannelAttendance | null | undefined;
@@ -64,18 +64,22 @@ export function useChannelAttendance(conversationId: string, isChannel: boolean,
   }, [day, on, reload]);
 
   const marks = useMemo(() => new Map<string, AttendanceMark>((data?.marks ?? []).map((m) => [m.message_id, m])), [data]);
+  const notices = useMemo(() => new Map((data?.notice_marks ?? []).map((n) => [n.message_id, n])), [data]);
   const markFor = useCallback(
     (messageId: string) => {
       const m = marks.get(messageId);
-      return m ? { label: markLabel(m), late: m.mark === "late" } : null;
+      const n = notices.get(messageId);
+      // A notice sent while leaving is the check-out too.
+      const label = [n ? noticeMarkLabel(n) : "", m ? markLabel(m) : ""].filter(Boolean).join(" · ");
+      return label ? { label, late: m?.mark === "late" || !!n } : null;
     },
-    [marks],
+    [marks, notices],
   );
-  return { view: data ? attendanceView(data, now) : null, markFor };
+  return { attendance: data ?? null, view: data ? attendanceView(data, now) : null, markFor, reload };
 }
 
 /** Above the messages in the attendance channel: my day, and one button to mark it. */
-export function AttendanceBar({ view, canPost, onMark }: { view: AttendanceView; canPost: boolean; onMark: (action: "in" | "out") => Promise<unknown> }) {
+export function AttendanceBar({ view, canPost, onMark, onOpenNotice }: { view: AttendanceView; canPost: boolean; onMark: (action: "in" | "out") => Promise<unknown>; onOpenNotice?: () => void }) {
   const [busy, setBusy] = useState(false);
   const action = canPost ? view.action : null;
   const mark = () => {
@@ -89,13 +93,20 @@ export function AttendanceBar({ view, canPost, onMark }: { view: AttendanceView;
   };
   return (
     <View style={st.bar}>
-      <CalendarCheck size={18} color={colors.brand700} />
-      <Text accessibilityLiveRegion="polite" style={[st.text, { color: view.tone === "good" ? colors.success600 : view.tone === "warn" ? colors.warning600 : colors.ink700 }]}>
-        {view.text}
-      </Text>
-      {action ? (
-        <Pressable accessibilityRole="button" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={mark} style={({ pressed }) => [st.button, (pressed || busy) && { opacity: 0.7 }]}>
-          {busy ? <ActivityIndicator size="small" color={colors.white} /> : <Text style={st.buttonText}>{action === "in" ? "Mark attendance" : "Check out"}</Text>}
+      <View style={st.line}>
+        <CalendarCheck size={18} color={colors.brand700} />
+        <Text accessibilityLiveRegion="polite" style={[st.text, { color: view.tone === "good" ? colors.success600 : view.tone === "warn" ? colors.warning600 : colors.ink700 }]}>
+          {view.text}
+        </Text>
+        {action ? (
+          <Pressable accessibilityRole="button" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={mark} style={({ pressed }) => [st.button, (pressed || busy) && { opacity: 0.7 }]}>
+            {busy ? <ActivityIndicator size="small" color={colors.white} /> : <Text style={st.buttonText}>{action === "in" ? "Mark attendance" : "Check out"}</Text>}
+          </Pressable>
+        ) : null}
+      </View>
+      {onOpenNotice && canPost ? (
+        <Pressable accessibilityRole="button" onPress={onOpenNotice} style={({ pressed }) => [st.notice, pressed && { opacity: 0.7 }]}>
+          <Text style={st.noticeText}>Late, early or leave</Text>
         </Pressable>
       ) : null}
     </View>
@@ -103,7 +114,10 @@ export function AttendanceBar({ view, canPost, onMark }: { view: AttendanceView;
 }
 
 const st = StyleSheet.create({
-  bar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.brand50 },
+  line: { flexDirection: "row", alignItems: "center", gap: 10 },
+  notice: { alignSelf: "flex-start", minHeight: 36, justifyContent: "center", borderRadius: 18, borderWidth: 1, borderColor: colors.brand300, backgroundColor: colors.white, paddingHorizontal: 14 },
+  noticeText: { fontSize: 13, fontWeight: "700", color: colors.brand700 },
+  bar: { gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.brand50 },
   text: { flex: 1, fontSize: 14, fontWeight: "600" },
   button: { minHeight: 40, minWidth: 96, alignItems: "center", justifyContent: "center", borderRadius: 20, paddingHorizontal: 16, backgroundColor: colors.brand600 },
   buttonText: { fontSize: 14, fontWeight: "700", color: colors.white },
