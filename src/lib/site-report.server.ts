@@ -44,8 +44,8 @@ export async function siteEntryReport(fields: Promise<FormField[] | null>, value
   }
 }
 
-/** Posts or updates one day's report: first when every site is in, then whenever something changes. */
-async function refreshReport(date: string) {
+/** Posts or updates one day's report: first when every site is in (or it is `due`), then whenever something changes. */
+async function refreshReport(date: string, due = false) {
   const admin = requireServiceClient();
   let last = "";
   // Read again after posting: another site may have come in meanwhile.
@@ -56,13 +56,16 @@ async function refreshReport(date: string) {
     if (!data || now === last) return;
     const { posted, readings, insolation } = data as unknown as { posted: boolean; readings: SiteDay[]; insolation: Record<string, number> };
     const report = buildSiteReport(date, readings, new Map(Object.entries(insolation).map(([k, v]) => [k as SiteKey, Number(v)])));
-    if (!report.complete && !posted) return;
+    if (!report.complete && !posted && !due) return;
     const res = await admin.rpc("post_site_report", { p_date: date, p_body: report.text, p_card: report.card as unknown as Json });
     if (res.error) throw res.error;
     if (!posted) logger.info("site_report.posted", { date });
     last = JSON.stringify({ ...(data as object), posted: true });
   }
 }
+
+/** The report at the end of the day, with the missing sites as "Pending". Entries that come later update it. */
+export const postDueReport = (date: string) => refreshReport(date, true);
 
 /**
  * Keeps a filled daily generation or insolation form for the all-sites report. Runs after the

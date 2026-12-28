@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   // Must match the Worker / project name in the Cloudflare dashboard.
   "name": "diwakar-connect",
-  "main": ".open-next/worker.js",
+  "main": "cloudflare-worker.mjs",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": {
@@ -16,6 +16,9 @@
       "service": "diwakar-connect"
     }
   ],
+  // 7:00 PM in India (13:30 UTC): the all-sites daily report, whether or not every site
+  // has filled its form. Again at 7:10 PM, in case the first run fails; it never posts twice.
+  "triggers": { "crons": ["30,40 13 * * *"] },
   "observability": { "enabled": true },
   // Run the Worker close to Supabase when that is faster than running it close
   // to the visitor: each page load makes a few requests to Supabase, so when
