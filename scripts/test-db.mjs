@@ -1333,9 +1333,11 @@ async function main() {
     const conv = (await rows("select c.id from public.conversations c join public.channels ch on ch.id = c.channel_id where ch.team_id = $1", [t]))[0].id;
     const post = (user, body = "Good morning, reached office") =>
       as(user, ({ one }) => one("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, $3) returning id", [conv, user, body]));
-    // Settings: 9:00, 10:15, 11:00, check-out 17:30 to 20:00, Monday to Saturday.
-    const save = (user, over = {}) => {
+    // Settings: check-out 17:30 to 20:00, Monday to Saturday. Check-in is 9:00 to 11:00, whatever is sent.
+    const save = async (user, over = {}) => {
       const v = { on: true, from: "09:00", present: "10:15", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: ["2026-12-25"], ...over };
+      // Other tests open the check-in for the whole day; it isn't one of the rules that are saved.
+      await db.query("update public.attendance_settings set checkin_from = '09:00', present_until = '11:00', late_until = '11:00' where conversation_id = $1", [conv]);
       return as(user, ({ q }) =>
         q("select public.save_attendance_settings($1, $2, $3, $4, $5, $6, $7, $8, $9::smallint[], $10::date[])", [conv, v.on, v.from, v.present, v.late, v.out, v.outFrom, v.outUntil, v.days, v.holidays]),
       );
@@ -1351,22 +1353,23 @@ async function main() {
       await expectError(save(alice), /owners and administrators/);
       await expectError(save(mallory), /owners and administrators/);
       await save(admin);
-      await save(manager, { late: "10:45" });
+      await save(manager, { from: "08:00", present: "09:00", late: "10:45" });
       await save(manager);
-      await expectError(save(manager, { present: "08:00" }), /in order/);
+      const times = (await rows("select checkin_from::text || present_until::text || late_until::text as t from public.attendance_settings where conversation_id = $1", [conv]))[0].t;
+      assert(times === "09:00:0011:00:0011:00:00", `check-in times: ${times}`);
       await expectError(save(manager, { outFrom: "10:30" }), /Check-out must start/);
       await expectError(save(manager, { days: [] }), /working day/);
       assert((await as(manager, ({ q }) => q("select * from public.get_attendance_settings($1)", [conv]))).length === 1, "owner reads the settings");
       await expectError(as(alice, ({ q }) => q("select * from public.get_attendance_settings($1)", [conv])), /owners and administrators/);
     });
 
-    await check("the time decides: present to 10:15, late to 11:00, one check-in a day", async () => {
+    await check("the time decides: present from 9:00 to 11:00, never late, one check-in a day", async () => {
       assert((await mark(alice, "2026-12-07 09:42:10")) === "present", "9:42 is present");
       assert((await mark(alice, "2026-12-07 10:40:00")) === "already", "second message counts for nothing");
       assert((await mark(bob, "2026-12-07 10:15:59")) === "present", "10:15 still counts as present");
-      assert((await mark(bob, "2026-12-08 10:16:00")) === "late", "10:16 is late");
+      assert((await mark(bob, "2026-12-08 10:46:00")) === "present", "10:46 is present");
       assert((await mark(alice, "2026-12-08 09:00:00")) === "present", "opens at 9:00");
-      assert((await mark(alice, "2026-12-09 11:00:30")) === "late", "11:00 still counts as late");
+      assert((await mark(alice, "2026-12-09 11:00:30")) === "present", "11:00 still counts");
       const r = await record(alice, "2026-12-07");
       assert(r.status === "present" && new Date(r.check_in_at).toISOString() === "2026-12-07T04:12:10.000Z", `stored ${JSON.stringify(r)}`);
     });
@@ -1473,7 +1476,7 @@ async function main() {
       // The mark on the message stays what it was when HR changes the day.
       await fix(manager, bob, "leave", "Approved leave", "2026-12-08");
       const b = await record(bob, "2026-12-08");
-      assert(b.status === "leave" && b.check_in_status === "late", JSON.stringify(b));
+      assert(b.status === "leave" && b.check_in_status === "present", JSON.stringify(b));
     });
 
     const read = async (text, today = "2026-12-28") => (await rows("select public.parse_attendance_notice($1, $2) as n", [text, today]))[0].n;
@@ -1527,10 +1530,11 @@ async function main() {
       assert((await notice(alice, "2027-02-01 09:30", "I will come to office at 12")) === "late_in", "recorded");
       assert(!(await record(alice, "2027-02-01")), "the notice marked attendance");
       assert((await mark(alice, "2027-02-01 10:30:00")) === "too_early", "a message from the way counted");
-      assert((await mark(alice, "2027-02-01 12:15:30")) === "present", "12:15 has the usual grace");
+      assert((await mark(alice, "2027-02-01 12:15:30")) === "present", "15 minutes of grace");
       assert((await notice(alice, "2027-02-01 12:20", "Coming late today at 12 PM")) === "refused", "already at work");
       assert((await notice(bob, "2027-02-01 09:30", "Coming late today at 11 AM")) === "late_in", "bob");
-      assert((await mark(bob, "2027-02-01 11:16:00")) === "late", "after the grace it is late");
+      assert((await mark(bob, "2027-02-01 11:16:00")) === "too_late", "after the grace it is closed");
+      assert((await notice(bob, "2027-02-03 09:30", "Coming late today at 10:30 AM")) === "late_in" && (await mark(bob, "2027-02-03 10:58:00")) === "present", "a notice never shortens the day's window");
       assert((await mark(bob, "2027-02-02 11:16:00")) === "too_late", "only on that day");
     });
 
