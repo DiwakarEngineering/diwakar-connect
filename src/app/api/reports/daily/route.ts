@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { indiaDay } from "@/lib/attendance";
+import { addDays, indiaDay } from "@/lib/attendance";
 import { getServiceRoleKey } from "@/lib/env.server";
 import { logger } from "@/lib/logger";
 import { postDueReport } from "@/lib/site-report.server";
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
 /**
- * Posts today's all-sites report with whatever has been filled in. Called at 7 PM by the site's
+ * Posts yesterday's all-sites report with whatever has been filled in. Called at 11:30 AM by the site's
  * own timer (cloudflare-worker.mjs), which proves itself with the server's service key.
  */
 export async function POST(request: Request) {
@@ -19,7 +19,7 @@ export async function POST(request: Request) {
   if (!timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest(`Bearer ${key}`))) {
     return NextResponse.json({ error: { code: "forbidden", message: "Not allowed." } }, { status: 401 });
   }
-  const date = indiaDay(Date.now());
+  const date = addDays(indiaDay(Date.now()), -1);
   try {
     await postDueReport(date);
     return NextResponse.json({ ok: true, date });

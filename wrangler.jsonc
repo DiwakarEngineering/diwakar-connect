@@ -16,9 +16,9 @@
       "service": "diwakar-connect"
     }
   ],
-  // 7:00 PM in India (13:30 UTC): the all-sites daily report, whether or not every site
-  // has filled its form. Again at 7:10 PM, in case the first run fails; it never posts twice.
-  "triggers": { "crons": ["30,40 13 * * *"] },
+  // 11:30 AM in India (06:00 UTC): the all-sites report of the day before, whether or not every
+  // site has filled its form. Again at 11:40 AM, in case the first run fails; it never posts twice.
+  "triggers": { "crons": ["0,10 6 * * *"] },
   "observability": { "enabled": true },
   // Run the Worker close to Supabase when that is faster than running it close
   // to the visitor: each page load makes a few requests to Supabase, so when
