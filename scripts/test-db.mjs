@@ -1107,6 +1107,28 @@ async function main() {
     await expectError(as(mallory, ({ q }) => q("select public.delete_conversation_for_me($1)", [dm])), /not found/);
   });
 
+  await check("archive: only in my own list, stays when a message arrives, search and unread still work", async () => {
+    const list = (user, search = null) => as(user, ({ q }) => q("select * from public.list_my_conversations(false, $1, 300)", [search]));
+    const row = async (user, search) => (await list(user, search)).find((r) => r.conversation_id === dm);
+    const archive = (user, ids, on = true) => as(user, ({ q }) => q("select public.archive_conversations($1::uuid[], $2)", [ids, on]));
+    assert((await row(alice)).is_archived === false, "archived before");
+    await archive(alice, [dm, general]);
+    assert((await row(alice)).is_archived === true && (await row(bob)).is_archived === false, "not only for alice");
+    assert((await list(alice)).find((r) => r.conversation_id === general).is_archived === true, "a channel");
+    const before = (await row(alice)).unread_count;
+    await as(bob, ({ q }) => q("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, 'still there?')", [dm, bob]));
+    const r = await row(alice);
+    assert(r.is_archived === true && r.unread_count === before + 1 && r.last_message_preview === "still there?", JSON.stringify(r));
+    const seen = async (user) => (await as(user, ({ q }) => q("select public.get_conversation_overview($1) as o", [dm])))[0].o.is_archived;
+    assert((await seen(alice)) === true && (await seen(bob)) === false, "overview");
+    await archive(alice, [dm, dm, general], false);
+    assert((await row(alice)).is_archived === false, "unarchived");
+    await expectError(archive(mallory, [dm]), /not found/);
+    await expectError(archive(alice, [dm, "00000000-0000-4000-8000-00000000dead"]), /not found/);
+    await expectError(archive(alice, []), /Choose what/);
+    assert((await row(alice)).is_archived === false, "a refused request changed something");
+  });
+
   await check("approvals: only picked chat members decide; decisions are final; outsiders see nothing", async () => {
     const send = (body) => as(alice, ({ one }) => one("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, $3) returning id", [dm, alice, body]));
     const m1 = (await send("Approval request: Cement purchase")).id;

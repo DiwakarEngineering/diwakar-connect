@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
-import { AtSign, Bell, BellOff, CheckCheck, EyeOff, Hash, Link2, MailWarning, MessageSquarePlus, MoreHorizontal, Pin, PinOff, Search, SquareArrowOutUpRight, Star, StarOff, Trash2, Users } from "lucide-react";
+import { Archive, ArchiveRestore, AtSign, Bell, BellOff, CheckCheck, EyeOff, Hash, Link2, MailWarning, MessageSquarePlus, MoreHorizontal, Pin, PinOff, Search, SquareArrowOutUpRight, Star, StarOff, Trash2, Users } from "lucide-react";
 import type { RpcRow, Tables } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/errors";
@@ -25,9 +25,9 @@ import { NotificationItem, notificationHref } from "@/components/notifications/n
 import { useChannelHrefs } from "@/components/notifications/use-channel-hrefs";
 
 type Row = RpcRow<"list_my_conversations">;
-type Filter = "all" | "unread" | "chats" | "channels" | "mentions";
+type Filter = "all" | "unread" | "chats" | "channels" | "mentions" | "archived";
 
-const FILTERS: { id: Exclude<Filter, "mentions">; label: string }[] = [
+const FILTERS: { id: Exclude<Filter, "mentions" | "archived">; label: string }[] = [
   { id: "all", label: "All" },
   { id: "unread", label: "Unread" },
   { id: "chats", label: "Chats" },
@@ -103,7 +103,8 @@ export function ConversationList() {
   const people = usePeopleById((rows ?? []).flatMap((r) => [r.other_user_id, r.last_sender_id]));
 
   const visible = useMemo(() => {
-    const all = rows ?? [];
+    // Archived chats have their own list; searching looks everywhere.
+    const all = (rows ?? []).filter((r) => (q ? true : filter === "archived" ? r.is_archived : !r.is_archived));
     if (filter === "unread") return all.filter((r) => r.unread_count > 0);
     if (filter === "chats") return all.filter((r) => r.kind !== "channel");
     if (filter === "channels") return all.filter((r) => r.kind === "channel");
@@ -117,6 +118,8 @@ export function ConversationList() {
   const sectioned = filter === "all" && !search.trim();
   const favorites = sectioned ? visible.filter((r) => r.is_favorite) : [];
   const recent = sectioned ? visible.filter((r) => !r.is_favorite) : visible;
+  const archived = useMemo(() => (chats ?? []).filter((r) => r.is_archived), [chats]);
+  const archivedUnread = archived.filter((r) => r.unread_count > 0 && !r.is_muted).length;
   const unreadMentions = (mentions ?? []).filter((m) => !m.read_at).length;
 
   async function setPref(row: Row, patch: { p_is_pinned?: boolean; p_is_muted?: boolean; p_is_favorite?: boolean }) {
@@ -168,6 +171,18 @@ export function ConversationList() {
       });
   }
 
+  async function archive(row: Row, on = true) {
+    const { error: e } = await supabase.rpc("archive_conversations", { p_conversation_ids: [row.conversation_id], p_archived: on });
+    if (e) return optionError(on ? "Couldn't archive the chat" : "Couldn't unarchive the chat", e);
+    void reload();
+    push({
+      tone: "success",
+      title: on ? `${row.title} archived` : `${row.title} is back in your list`,
+      description: on ? "Only in your list. Find it under Archived." : undefined,
+      action: on ? { label: "Undo", onClick: () => void archive(row, false) } : undefined,
+    });
+  }
+
   async function deleteChat(row: Row) {
     setDeleting(true);
     const { error: e } = await supabase.rpc("delete_conversation_for_me", { p_conversation_id: row.conversation_id });
@@ -199,15 +214,16 @@ export function ConversationList() {
   }
 
   // Stable handlers (they call the latest versions), so only rows that changed are redrawn.
-  const latest = useRef({ setPref, markRead, markUnread, hide, copyLink, popOut });
+  const latest = useRef({ setPref, markRead, markUnread, archive, hide, copyLink, popOut });
   useEffect(() => {
-    latest.current = { setPref, markRead, markUnread, hide, copyLink, popOut };
+    latest.current = { setPref, markRead, markUnread, archive, hide, copyLink, popOut };
   });
   const actions = useMemo<RowActions>(
     () => ({
       onPref: (row, patch) => void latest.current.setPref(row, patch),
       onMarkRead: (row) => void latest.current.markRead(row),
       onMarkUnread: (row) => void latest.current.markUnread(row),
+      onArchive: (row) => void latest.current.archive(row, !row.is_archived),
       onHide: (row) => void latest.current.hide(row),
       onDelete: setToDelete,
       onCopyLink: (row) => latest.current.copyLink(row),
@@ -290,6 +306,22 @@ export function ConversationList() {
           <span className={clsx("flex-1 text-sm", unreadMentions ? "font-semibold text-ink-900" : "font-medium text-ink-800")}>Mentions</span>
           {unreadMentions ? <CountBadge count={unreadMentions} /> : null}
         </button>
+        {archived.length || filter === "archived" ? (
+          <button
+            type="button"
+            onClick={() => setFilter(filter === "archived" ? "all" : "archived")}
+            aria-pressed={filter === "archived"}
+            className={clsx("flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors", filter === "archived" ? "bg-brand-50" : "hover:bg-canvas")}
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-100 text-ink-600">
+              <Archive className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className={clsx("flex-1 text-sm", archivedUnread ? "font-semibold text-ink-900" : "font-medium text-ink-800")}>
+              Archived <span className="font-normal text-ink-500">({archived.length})</span>
+            </span>
+            {archivedUnread ? <CountBadge count={archivedUnread} /> : null}
+          </button>
+        ) : null}
 
         {error ? (
           <ErrorState message={error} onRetry={() => void reload()} />
@@ -317,6 +349,8 @@ export function ConversationList() {
                 ? "Nothing matches"
                 : filter === "unread"
                   ? "You're all caught up"
+                  : filter === "archived"
+                    ? "Nothing archived"
                   : filter === "channels"
                     ? "No channels yet"
                     : "No chats yet"
@@ -324,6 +358,8 @@ export function ConversationList() {
             description={
               search || filter === "unread"
                 ? undefined
+                : filter === "archived"
+                  ? "Archive a chat from its ⋯ menu to keep it here."
                 : filter === "channels"
                   ? "Join a team to see its channels here."
                   : "Start a conversation with a colleague or a group."
@@ -383,6 +419,7 @@ type RowActions = {
   onPref: (row: Row, patch: { p_is_pinned?: boolean; p_is_muted?: boolean; p_is_favorite?: boolean }) => void;
   onMarkRead: (row: Row) => void;
   onMarkUnread: (row: Row) => void;
+  onArchive: (row: Row) => void;
   onHide: (row: Row) => void;
   onDelete: (row: Row) => void;
   onCopyLink: (row: Row) => void;
@@ -460,6 +497,7 @@ const ConversationRow = memo(function ConversationRow({
             {row.is_favorite ? <Star className="h-3 w-3 shrink-0 fill-brand-500 text-brand-500" aria-label="Favorite" /> : null}
             {row.is_pinned ? <Pin className="h-3 w-3 shrink-0 text-ink-400" aria-label="Pinned" /> : null}
             {row.is_muted ? <BellOff className="h-3 w-3 shrink-0 text-ink-400" aria-label="Muted" /> : null}
+            {row.is_archived ? <Archive className="h-3 w-3 shrink-0 text-ink-400" aria-label="Archived" /> : null}
             <span className={clsx("min-w-0 flex-1 truncate text-xs", unread ? "text-ink-800" : "text-ink-500")}>{preview}</span>
             {unread && !row.is_muted && row.is_marked_unread && row.unread_count === 1 ? (
               <span className="h-2.5 w-2.5 rounded-full bg-brand-600" aria-label="Marked as unread" />
@@ -497,6 +535,15 @@ const ConversationRow = memo(function ConversationRow({
               onSelect: () => actions.onPref(row, { p_is_favorite: !row.is_favorite }),
             },
             { label: "Get link to chat", icon: <Link2 className="h-4 w-4" aria-hidden="true" />, onSelect: () => actions.onCopyLink(row) },
+            ...(row.is_archived === undefined
+              ? []
+              : [
+                  {
+                    label: row.is_archived ? "Unarchive" : "Archive",
+                    icon: row.is_archived ? <ArchiveRestore className="h-4 w-4" aria-hidden="true" /> : <Archive className="h-4 w-4" aria-hidden="true" />,
+                    onSelect: () => actions.onArchive(row),
+                  },
+                ]),
             ...(row.kind !== "channel"
               ? ([
                   { label: "Hide", icon: <EyeOff className="h-4 w-4" aria-hidden="true" />, onSelect: () => actions.onHide(row) },

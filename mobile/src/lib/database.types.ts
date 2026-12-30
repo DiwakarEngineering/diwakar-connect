@@ -223,6 +223,8 @@ export type Database = {
           /** Added by 20261123000100_chat_options.sql. */
           hidden_at?: string | null;
           marked_unread?: boolean;
+          /** Added by 20261230000100_archive_chats.sql. */
+          archived_at?: string | null;
           updated_at: string;
         };
         Insert: never;
@@ -544,6 +546,7 @@ export type Database = {
       mark_conversation_read: { Args: { p_conversation_id: string }; Returns: undefined };
       mark_conversation_unread: { Args: { p_conversation_id: string }; Returns: undefined };
       hide_conversation: { Args: { p_conversation_id: string; p_hidden?: boolean }; Returns: undefined };
+      archive_conversations: { Args: { p_conversation_ids: string[]; p_archived?: boolean }; Returns: undefined };
       delete_conversation_for_me: { Args: { p_conversation_id: string }; Returns: undefined };
       set_conversation_preferences: {
         Args: {
@@ -839,6 +842,8 @@ export type Database = {
           channel_id: string | null;
           /** Added by 20261123000100_chat_options.sql (absent before it is applied). */
           is_marked_unread?: boolean;
+          /** Archived in my own list. Missing before 20261230000100_archive_chats.sql. */
+          is_archived?: boolean;
         }[];
       };
       list_teams: {

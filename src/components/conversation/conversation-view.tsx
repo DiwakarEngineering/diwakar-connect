@@ -41,6 +41,7 @@ import { useChannelAttendance } from "@/components/attendance/use-channel-attend
 // after the chat is on screen (when the browser is idle, or at the first click).
 const loaders = {
   thread: () => import("./thread-panel").then((m) => m.ThreadPanel),
+  details: () => import("./details-panel").then((m) => m.DetailsPanel),
   members: () => import("./members-panel").then((m) => m.MembersPanel),
   search: () => import("./search-panel").then((m) => m.SearchPanel),
   files: () => import("./files-panel").then((m) => m.FilesPanel),
@@ -55,6 +56,7 @@ const loaders = {
   attendance: () => import("@/components/attendance/attendance-dialog").then((m) => m.AttendanceDialog),
 };
 const ThreadPanel = dynamic(loaders.thread, { ssr: false });
+const DetailsPanel = dynamic(loaders.details, { ssr: false });
 const MembersPanel = dynamic(loaders.members, { ssr: false });
 const SearchPanel = dynamic(loaders.search, { ssr: false });
 const FilesPanel = dynamic(loaders.files, { ssr: false });
@@ -70,6 +72,7 @@ const NoticeDialog = dynamic(loaders.notice, { ssr: false });
 
 type Panel =
   | { type: "thread"; rootId: string }
+  | { type: "details" }
   | { type: "members" }
   | { type: "search" }
   | { type: "files" }
@@ -428,6 +431,23 @@ function ReadyConversation({
     push({ tone: "success", title: titles[kind] });
   }
 
+  async function setArchived(on: boolean) {
+    patchMeta({ isArchived: on });
+    const { error } = await supabase.rpc("archive_conversations", { p_conversation_ids: [meta.id], p_archived: on });
+    if (error) {
+      patchMeta({ isArchived: !on });
+      push({ tone: "error", title: on ? "Couldn't archive" : "Couldn't unarchive", description: friendlyError(error) });
+      return;
+    }
+    refreshActivity();
+    push({
+      tone: "success",
+      title: on ? `${meta.title} archived` : `${meta.title} is back in your list`,
+      description: on ? "Only in your list. Find it under Archived." : undefined,
+      action: on ? { label: "Undo", onClick: () => void setArchived(false) } : undefined,
+    });
+  }
+
   const onPin = useCallback(
     (m: Message, pinned: boolean) => {
       setPinned(m.id, pinned)
@@ -504,6 +524,7 @@ function ReadyConversation({
           onToggleFavorite={() => void togglePref("favorite")}
           onAddPeople={meta.kind === "direct" && meta.canPost && meta.otherUserId !== me ? () => setAddPeopleOpen(true) : undefined}
           onToggleMute={() => void togglePref("mute")}
+          onToggleArchive={() => void setArchived(!meta.isArchived)}
           onRename={() => {
             setRenameValue(meta.groupTitle ?? "");
             setRenameOpen(true);
@@ -652,6 +673,16 @@ function ReadyConversation({
           onDelete={setPendingDelete}
           onReact={onReact}
           onCopy={onCopy}
+        />
+      ) : panel?.type === "details" ? (
+        <DetailsPanel
+          meta={meta}
+          people={people}
+          me={me}
+          onOpen={(p) => setPanel({ type: p })}
+          onTogglePref={(kind) => void togglePref(kind)}
+          onToggleArchive={() => void setArchived(!meta.isArchived)}
+          onClose={() => setPanel(null)}
         />
       ) : panel?.type === "members" ? (
         <MembersPanel

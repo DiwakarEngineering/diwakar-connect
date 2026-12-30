@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router, Stack } from "expo-router";
-import { BellOff, CheckCheck, EyeOff, Hash, Link2, MailWarning, MessageSquarePlus, Pin, PinOff, Search, Star, StarOff, Trash2, Users, Bell } from "lucide-react-native";
+import { Archive, ArchiveRestore, BellOff, CheckCheck, EyeOff, Hash, Link2, MailWarning, MessageSquarePlus, Pin, PinOff, Search, Star, StarOff, Trash2, Users, Bell } from "lucide-react-native";
 import { config } from "@/lib/config";
 import { listTime } from "@/lib/format";
 import { openChat } from "@/lib/open-chat";
@@ -16,8 +16,8 @@ import { Avatar, CountBadge, EmptyState, IconButton, Loading } from "@/component
 import { colors } from "@/theme";
 
 // Works with both the current and the upgraded database (favourites / channels arrive with the chat-workspace migration).
-type Filter = "all" | "unread" | "chats" | "channels";
-const FILTERS: { id: Filter; label: string }[] = [
+type Filter = "all" | "unread" | "chats" | "channels" | "archived";
+const FILTERS: { id: Exclude<Filter, "archived">; label: string }[] = [
   { id: "all", label: "All" },
   { id: "unread", label: "Unread" },
   { id: "chats", label: "Chats" },
@@ -60,7 +60,8 @@ export default function ChatList() {
   const people = usePeopleById(useMemo(() => (rows ?? []).flatMap((r) => [r.other_user_id, r.last_sender_id]), [rows]));
 
   const visible = useMemo(() => {
-    let list = rows ?? [];
+    // Archived chats have their own list; searching looks everywhere.
+    let list = (rows ?? []).filter((r) => (query ? true : filter === "archived" ? r.is_archived : !r.is_archived));
     if (filter === "unread") list = list.filter((r) => r.unread_count > 0);
     if (filter === "chats") list = list.filter((r) => r.kind !== "channel");
     if (filter === "channels") list = list.filter((r) => r.kind === "channel");
@@ -70,6 +71,16 @@ export default function ChatList() {
     // Favourites first, then pinned, then most recent (the server already orders pinned/recent).
     return [...list].sort((a, b) => Number(!!b.is_favorite) - Number(!!a.is_favorite));
   }, [filter, query, rows]);
+
+  const archived = useMemo(() => (chats ?? []).filter((r) => r.is_archived), [chats]);
+  const archivedUnread = archived.filter((r) => r.unread_count > 0 && !r.is_muted).length;
+
+  async function archive(row: Row) {
+    const on = !row.is_archived;
+    const { error: e } = await supabase.rpc("archive_conversations", { p_conversation_ids: [row.conversation_id], p_archived: on });
+    if (e) return optionError(on ? "Couldn't archive the chat" : "Couldn't unarchive the chat", e);
+    void reload();
+  }
 
   async function setPref(row: Row, patch: { p_is_pinned?: boolean; p_is_muted?: boolean; p_is_favorite?: boolean }) {
     const { error: e } = await supabase.rpc("set_conversation_preferences", { p_conversation_id: row.conversation_id, ...patch });
@@ -189,10 +200,21 @@ export default function ChatList() {
               }}
             />
           }
+          ListHeaderComponent={
+            !query && (archived.length || filter === "archived") ? (
+              <Pressable accessibilityRole="button" accessibilityState={{ selected: filter === "archived" }} onPress={() => setFilter(filter === "archived" ? "all" : "archived")} style={[st.archived, filter === "archived" && { backgroundColor: colors.brand50 }]}>
+                <View style={st.archivedIcon}>
+                  <Archive size={18} color={colors.ink600} />
+                </View>
+                <Text style={[st.archivedText, archivedUnread > 0 && { fontWeight: "700", color: colors.ink900 }]}>{`Archived (${archived.length})`}</Text>
+                <CountBadge count={archivedUnread} />
+              </Pressable>
+            ) : undefined
+          }
           ListEmptyComponent={
             <EmptyState
               icon={<MessageSquarePlus color={colors.brand600} size={24} />}
-              title={search ? "Nothing matches" : filter === "unread" ? "You're all caught up" : filter === "channels" ? "No channels yet" : "No chats yet"}
+              title={search ? "Nothing matches" : filter === "unread" ? "You're all caught up" : filter === "archived" ? "Nothing archived" : filter === "channels" ? "No channels yet" : "No chats yet"}
               description={!search && filter === "all" ? "Tap the new-chat button to message a colleague or a group." : undefined}
             />
           }
@@ -247,6 +269,15 @@ export default function ChatList() {
                     }
                   : { label: "Mark as unread", icon: <MailWarning size={20} color={colors.ink600} />, onPress: () => void markUnread(menuFor) },
                 { label: "Copy link to chat", icon: <Link2 size={20} color={colors.ink600} />, onPress: () => copyLink(menuFor) },
+                ...(menuFor.is_archived === undefined
+                  ? []
+                  : [
+                      {
+                        label: menuFor.is_archived ? "Unarchive" : "Archive",
+                        icon: menuFor.is_archived ? <ArchiveRestore size={20} color={colors.ink600} /> : <Archive size={20} color={colors.ink600} />,
+                        onPress: () => void archive(menuFor),
+                      },
+                    ]),
                 ...(menuFor.kind !== "channel"
                   ? [
                       { label: "Hide", icon: <EyeOff size={20} color={colors.ink600} />, onPress: () => void hide(menuFor) },
@@ -306,6 +337,7 @@ const ChatRow = memo(function ChatRow({ row, me, other, senderName, onLongPress 
           {row.is_favorite ? <Star size={13} color={colors.brand500} fill={colors.brand500} /> : null}
           {row.is_pinned ? <Pin size={13} color={colors.ink400} /> : null}
           {row.is_muted ? <BellOff size={13} color={colors.ink400} /> : null}
+          {row.is_archived ? <Archive size={13} color={colors.ink400} accessibilityLabel="Archived" /> : null}
           <Text style={[st.preview, unread && { color: colors.ink800 }]} numberOfLines={1}>
             {preview}
           </Text>
@@ -322,6 +354,9 @@ const ChatRow = memo(function ChatRow({ row, me, other, senderName, onLongPress 
 });
 
 const st = StyleSheet.create({
+  archived: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
+  archivedIcon: { width: 44, height: 36, borderRadius: 18, backgroundColor: colors.ink100, alignItems: "center", justifyContent: "center" },
+  archivedText: { flex: 1, fontSize: 15, fontWeight: "500", color: colors.ink800 },
   markedDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.brand600 },
   top: { paddingHorizontal: 16, paddingBottom: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
   searchBox: { flexDirection: "row", alignItems: "center", gap: 8, height: 42, borderRadius: 12, backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12 },

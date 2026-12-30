@@ -14,7 +14,7 @@ import { friendlyError } from "@/lib/errors";
 import { SidePanel } from "./side-panel";
 import type { ConversationMeta } from "./types";
 
-function MemberRow({ person, me, action }: { person: Person | undefined; me: string; action?: React.ReactNode }) {
+export function MemberRow({ person, me, action }: { person: Person | undefined; me: string; action?: React.ReactNode }) {
   const presence = usePresenceState(person?.id, person?.availability);
   if (!person) return null;
   return (
