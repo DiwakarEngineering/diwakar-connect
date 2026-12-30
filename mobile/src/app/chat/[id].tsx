@@ -12,6 +12,7 @@ import { usePeopleById, type Person } from "@/providers/people";
 import { usePresenceState } from "@/providers/presence";
 import { useActivityActions } from "@/providers/activity";
 import { ActionSheet, type SheetAction } from "@/components/action-sheet";
+import { ProfileSheet } from "@/components/profile-sheet";
 import { Avatar, EmptyState, IconButton, Loading } from "@/components/ui";
 import { PollSheet, useConversationPolls } from "@/chat/polls";
 import { useMessageCards } from "@/chat/table-card";
@@ -59,6 +60,7 @@ function Ready({ meta, reloadMeta }: { meta: NonNullable<ReturnType<typeof useMe
   const [menu, setMenu] = useState<{ m: Message; at: number; actions: SheetAction[] } | null>(null);
   const menuFor = menu?.m ?? null;
   const [plusOpen, setPlusOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const polls = useConversationPolls(meta.id);
   const cards = useMessageCards(meta.id);
@@ -265,9 +267,18 @@ function Ready({ meta, reloadMeta }: { meta: NonNullable<ReturnType<typeof useMe
       <Stack.Screen
         options={{
           headerTitle: () => (
-            <View style={[st.headerTitle, { maxWidth: titleMax }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${title}, show details`}
+              onPress={() => {
+                if (meta.kind === "direct") setProfileOpen(true);
+                else if (meta.kind === "channel" && meta.channelId) router.push({ pathname: "/manage-channel/[id]", params: { id: meta.channelId } });
+                else if (meta.kind === "group") router.push({ pathname: "/chat-info/[id]", params: { id: meta.id } });
+              }}
+              style={[st.headerTitle, { maxWidth: titleMax }]}
+            >
               {meta.kind === "direct" ? (
-                <Avatar name={title} path={other?.avatar_path} userId={other?.id} availability={other?.availability} showPresence profileCard size="sm" />
+                <Avatar name={title} path={other?.avatar_path} userId={other?.id} availability={other?.availability} showPresence size="sm" />
               ) : (
                 <View style={st.headerIcon}>{meta.kind === "channel" ? <Hash size={16} color={colors.brand700} /> : <Users size={16} color={colors.brand700} />}</View>
               )}
@@ -275,7 +286,7 @@ function Ready({ meta, reloadMeta }: { meta: NonNullable<ReturnType<typeof useMe
                 <Text style={st.headerName} numberOfLines={1}>{title}</Text>
                 {subtitle ? <Text style={st.headerSub} numberOfLines={1}>{subtitle}</Text> : null}
               </View>
-            </View>
+            </Pressable>
           ),
           headerRight: () =>
             meta.kind === "channel" ? (
@@ -465,6 +476,7 @@ function Ready({ meta, reloadMeta }: { meta: NonNullable<ReturnType<typeof useMe
           }, 350) })),
         ]}
       />
+      {profileOpen && meta.otherUserId ? <ProfileSheet userId={meta.otherUserId} onClose={() => setProfileOpen(false)} /> : null}
       <ReportSheet target={reporting} onClose={() => setReporting(null)} />
       <ApprovalSheet
         visible={creating !== null}

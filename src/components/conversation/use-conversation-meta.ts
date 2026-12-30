@@ -15,6 +15,7 @@ type Overview = {
   conversation: Tables<"conversations">;
   can_post: boolean | null;
   user_state: { is_pinned: boolean; is_muted: boolean; is_favorite: boolean; cleared_at: string | null } | null;
+  is_archived?: boolean;
   channel: Tables<"channels"> | null;
   team: { id: string; name: string; archived_at: string | null } | null;
   can_manage_team: boolean | null;
@@ -87,6 +88,9 @@ export function useConversationMeta(conversationId: string) {
           channel: o.channel,
           team: o.team,
           groupTitle: conversation.title,
+          isArchived: o.is_archived,
+          createdAt: conversation.created_at,
+          createdBy: conversation.created_by,
         },
       });
       return;
@@ -160,6 +164,8 @@ export function useConversationMeta(conversationId: string) {
         channel,
         team,
         groupTitle: conversation.title,
+        createdAt: conversation.created_at,
+        createdBy: conversation.created_by,
       },
     });
   }, [conversationId, session.userId, setState]);

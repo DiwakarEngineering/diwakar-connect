@@ -5,7 +5,7 @@ export * from "./.open-next/worker.js";
 
 const worker = {
   fetch: site.fetch,
-  /** 7 PM in India: the all-sites report, with whatever has been filled in. */
+  /** 11:30 AM in India: the day before's all-sites report, with whatever has been filled in. */
   async scheduled(_event, env, ctx) {
     const request = new Request("https://connect.diwakarsolar.com/api/reports/daily", {
       method: "POST",

@@ -13,16 +13,18 @@ export type ChannelRow = RpcRow<"list_my_channels"> & {
   is_muted?: boolean;
   is_pinned?: boolean;
   hidden?: boolean;
+  /** Archived in my own list (not for everyone, that is channel_archived). */
+  mine_archived?: boolean;
 };
 export type TeamRow = RpcRow<"list_teams">;
-type ChannelPref = { conversation_id: string; is_muted: boolean; is_pinned: boolean; hidden_at?: string | null };
+type ChannelPref = { conversation_id: string; is_muted: boolean; is_pinned: boolean; hidden_at?: string | null; archived_at?: string | null };
 const NO_PREFS: ChannelPref[] = [];
 const NO_TEAMS: string[] = [];
 
 /** Channels in teams the user belongs to, grouped by team, with unread counts. */
 export function useMyChannels() {
   // The channels come from the app-wide activity data (kept live there).
-  const { channels, listError, version } = useActivity();
+  const { chats, channels, listError, version } = useActivity();
   const { reload: reloadActivity } = useActivityActions();
   const { session, isAdmin } = useSession();
   const me = session.userId;
@@ -30,15 +32,15 @@ export function useMyChannels() {
   const [owned, setOwned] = useCachedState<string[]>("owned-teams", NO_TEAMS);
   const teamKey = Array.from(new Set((channels ?? []).map((c) => c.team_id))).sort().join(",");
 
-  // My per-channel settings; hidden_at needs the chat-options database update.
+  // The option is shown once the database knows it (20261230000100_archive_chats.sql).
+  const canArchive = chats?.[0]?.is_archived !== undefined;
+
+  // My per-channel settings: every column, as hidden_at and archived_at came with later updates.
   const loadPrefs = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
-    const withHidden = await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned, hidden_at").eq("user_id", me);
-    const data: ChannelPref[] | null = withHidden.error
-      ? (await supabase.from("conversation_user_state").select("conversation_id, is_muted, is_pinned").eq("user_id", me)).data
-      : withHidden.data;
+    const { data } = await supabase.from("conversation_user_state").select("*").eq("user_id", me);
     // Only rows with something set; most have none.
-    if (data) setPrefs((prev) => reuseRows(prev, data.filter((p) => p.is_muted || p.is_pinned || p.hidden_at), (p) => p.conversation_id));
+    if (data) setPrefs((prev) => reuseRows(prev, data.filter((p) => p.is_muted || p.is_pinned || p.hidden_at || p.archived_at).map(({ conversation_id, is_muted, is_pinned, hidden_at, archived_at }) => ({ conversation_id, is_muted, is_pinned, hidden_at, archived_at })), (p) => p.conversation_id));
   }, [me, setPrefs]);
   useEffect(() => {
     void loadPrefs();
@@ -60,7 +62,7 @@ export function useMyChannels() {
     const byConv = new Map(prefs.map((p) => [p.conversation_id, p]));
     return channels.map((r) => {
       const p = byConv.get(r.conversation_id);
-      return { ...r, is_muted: !!p?.is_muted, is_pinned: !!p?.is_pinned, hidden: !!p?.hidden_at };
+      return { ...r, is_muted: !!p?.is_muted, is_pinned: !!p?.is_pinned, hidden: !!p?.hidden_at, mine_archived: !!p?.archived_at };
     });
   }, [channels, prefs]);
   const manageable = useMemo(() => new Set(isAdmin ? teamKey.split(",") : owned), [isAdmin, owned, teamKey]);
@@ -68,7 +70,7 @@ export function useMyChannels() {
     await Promise.all([reloadActivity(), loadPrefs()]);
   }, [loadPrefs, reloadActivity]);
 
-  return { rows, manageable, error: channels === null ? listError : null, reload };
+  return { rows, manageable, canArchive, error: channels === null ? listError : null, reload };
 }
 
 export function useTeamsDirectory() {

@@ -31,6 +31,10 @@ export type ConversationMeta = {
   channel: Tables<"channels"> | null;
   team: Pick<Tables<"teams">, "id" | "name" | "archived_at"> | null;
   groupTitle: string | null;
+  /** Archived in my own list; undefined while the database has no such option. */
+  isArchived?: boolean;
+  createdAt?: string;
+  createdBy?: string | null;
 };
 
 export type SendInput = {

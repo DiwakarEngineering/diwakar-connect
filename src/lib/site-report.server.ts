@@ -44,7 +44,13 @@ export async function siteEntryReport(fields: Promise<FormField[] | null>, value
   }
 }
 
-/** Posts or updates one day's report: first when every site is in (or it is `due`), then whenever something changes. */
+/** 11:30 AM in India on the day after (06:00 UTC): when a day's report is posted. The timer is in wrangler.jsonc. */
+const postsAt = (date: string) => Date.parse(`${date}T06:00:00Z`) + 86_400_000;
+
+/**
+ * Posts or updates one day's report. The timer posts it (`due`); after that, whatever changes updates it.
+ * An older day that was never posted is posted once every site is in.
+ */
 async function refreshReport(date: string, due = false) {
   const admin = requireServiceClient();
   let last = "";
@@ -56,7 +62,7 @@ async function refreshReport(date: string, due = false) {
     if (!data || now === last) return;
     const { posted, readings, insolation } = data as unknown as { posted: boolean; readings: SiteDay[]; insolation: Record<string, number> };
     const report = buildSiteReport(date, readings, new Map(Object.entries(insolation).map(([k, v]) => [k as SiteKey, Number(v)])));
-    if (!report.complete && !posted && !due) return;
+    if (!posted && !due && !(report.complete && Date.now() >= postsAt(date))) return;
     const res = await admin.rpc("post_site_report", { p_date: date, p_body: report.text, p_card: report.card as unknown as Json });
     if (res.error) throw res.error;
     if (!posted) logger.info("site_report.posted", { date });
@@ -64,7 +70,7 @@ async function refreshReport(date: string, due = false) {
   }
 }
 
-/** The report at the end of the day, with the missing sites as "Pending". Entries that come later update it. */
+/** The report at its time, with the missing sites as "Pending". Entries that come later update it. */
 export const postDueReport = (date: string) => refreshReport(date, true);
 
 /**

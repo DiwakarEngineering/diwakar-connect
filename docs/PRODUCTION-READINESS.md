@@ -48,6 +48,7 @@ project or services this environment cannot reach.
    3. `supabase/migrations/20261120000100_meetings.sql`
    4. `supabase/migrations/20261123000100_chat_options.sql` (chat list: mark as unread, hide, delete chat for me)
    5. `supabase/migrations/20261130000100_approvals.sql` (approvals, bills and documents in chat)
+   6. the later files in `supabase/migrations`, in name order; the last is `20261230000100_archive_chats.sql` (archive chats, channels and teams in one's own list; without it the Archive option is not shown)
 2. **pg_cron** (meeting reminders): enable it under Database → Extensions *before* running the
    meetings migration. If it was enabled afterwards, run the migration's final `do $$ … $$` block
    again to schedule the job `diwakar-meeting-reminders`.

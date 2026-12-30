@@ -229,7 +229,7 @@ export function TeamDetail({ teamId }: { teamId: string }) {
         : { label: "Make public", icon: <Globe2 className="h-4 w-4" />, onSelect: () => setConfirm({ kind: "visibility", to: "public" }) },
     );
     teamMenu.push({
-      label: archived ? "Restore team" : "Archive team",
+      label: archived ? "Restore team" : "Archive for everyone",
       icon: <Archive className="h-4 w-4" />,
       onSelect: () => setConfirm({ kind: "archive-team", archive: !archived }),
     });
@@ -294,7 +294,7 @@ export function TeamDetail({ teamId }: { teamId: string }) {
               if (c.visibility === "private") items.push({ label: "Manage members", icon: <UserPlus className="h-4 w-4" />, onSelect: () => setPrivateMembers(c) });
               if (!c.is_general) {
                 items.push({
-                  label: c.archived_at ? "Restore" : "Archive",
+                  label: c.archived_at ? "Restore" : "Archive for everyone",
                   icon: <Archive className="h-4 w-4" />,
                   onSelect: () => setConfirm({ kind: "archive-channel", channel: c, archive: !c.archived_at }),
                 });

@@ -15,11 +15,11 @@ import { useToast } from "@/components/ui/toast";
 import { Avatar, usePresenceState } from "@/components/ui/avatar";
 import { PresenceIcon } from "@/components/ui/presence-badge";
 
-type Directory = RpcRow<"search_directory">;
+export type Directory = RpcRow<"search_directory">;
 const cache = new Map<string, Directory | null>();
 
 /** Department, contact details and role come from the directory (same visibility rules as the People page). */
-async function loadDirectory(id: string, name: string): Promise<Directory | null> {
+export async function loadDirectory(id: string, name: string): Promise<Directory | null> {
   if (cache.has(id)) return cache.get(id) ?? null;
   const { data } = await getSupabaseBrowserClient().rpc("search_directory", { p_query: name, p_limit: 25 });
   const row = (data ?? []).find((r) => r.id === id) ?? null;
