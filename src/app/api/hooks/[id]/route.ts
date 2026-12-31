@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ApiError, enforceRateLimit, handler, parseJson, requireServiceClient } from "@/lib/api";
+import { isMultipart, postWebhookFile } from "@/lib/webhook-files.server";
 import { isUuid } from "@/lib/ids";
 import { webhookPostSchema } from "@/lib/validation";
 import { logger } from "@/lib/logger";
@@ -18,6 +19,9 @@ export const dynamic = "force-dynamic";
  * With a "key", a later post with the same key updates the earlier card in
  * place (e.g. the daily report filling in sites that reported late).
  *
+ * A file (a report PDF from Google Drive) is sent as multipart/form-data instead, with the
+ * fields "file", "key" and optionally "text"; the same key is posted only once.
+ *
  * The secret is checked in the database (only its hash is stored).
  */
 export const POST = handler("hooks.post", async (request: Request, ctx: { params: Promise<{ id: string }> }) => {
@@ -28,6 +32,12 @@ export const POST = handler("hooks.post", async (request: Request, ctx: { params
   const secret = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : (request.headers.get("x-webhook-secret") ?? "").trim();
   if (!secret || secret.length > 200) throw denied;
   enforceRateLimit(`hook:${id}`, 30, 10 * 60_000);
+
+  if (isMultipart(request)) {
+    const result = await postWebhookFile(request, id, secret);
+    logger.info("hooks.file", { webhook: id, posted: result.posted });
+    return NextResponse.json({ ok: true, ...result });
+  }
 
   const input = await parseJson(request, webhookPostSchema, 512 * 1024);
   const admin = requireServiceClient();

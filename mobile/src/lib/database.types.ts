@@ -593,6 +593,15 @@ export type Database = {
       revoke_incoming_webhook: { Args: { p_webhook_id: string }; Returns: undefined };
       delete_app_message: { Args: { p_message_id: string }; Returns: undefined };
       post_incoming_webhook: { Args: { p_webhook_id: string; p_secret: string; p_body: string; p_card?: Json | null; p_key?: string | null }; Returns: string };
+      /** Files from another app (20261231000100_webhook_files.sql). */
+      webhook_file_target: {
+        Args: { p_webhook_id: string; p_secret: string; p_key: string };
+        Returns: { conversation_id: string; already_posted: boolean; message_id: string | null }[];
+      };
+      post_webhook_file: {
+        Args: { p_webhook_id: string; p_secret: string; p_key: string; p_body: string; p_object_path: string; p_file_name: string; p_mime_type: string; p_size_bytes: number };
+        Returns: { message_id: string | null; posted: boolean }[];
+      };
       create_app_form: {
         Args: { p_conversation_id: string; p_name: string; p_description: string | null; p_endpoint_url: string };
         Returns: { form_id: string; secret: string }[];

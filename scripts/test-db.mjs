@@ -601,6 +601,36 @@ async function main() {
     await as(manager, ({ q }) => q("select public.revoke_incoming_webhook($1)", [hook.webhook_id]));
   });
 
+  await check("incoming webhooks: a file is posted once per key, members can open it", async () => {
+    const hook = await as(manager, ({ one }) => one("select webhook_id, secret from public.create_incoming_webhook($1, 'Google Drive')", [general]));
+    const target = (key, secret = hook.secret) => service(({ one }) => one("select * from public.webhook_file_target($1, $2, $3)", [hook.webhook_id, secret, key]));
+    const post = (key, path, size = 54000) =>
+      service(({ one }) => one("select * from public.post_webhook_file($1, $2, $3, 'Sites Daily Performance Report', $4, 'Solar-Performance-Dec-30-26.pdf', 'application/pdf', $5)", [hook.webhook_id, hook.secret, key, path, size]));
+    await expectError(target("f1", "wrong"), /wrong secret/);
+    await expectError(as(manager, ({ q }) => q("select * from public.webhook_file_target($1, $2, 'f1')", [hook.webhook_id, hook.secret])), /permission denied/);
+    await expectError(as(manager, ({ q }) => q("select * from public.post_webhook_file($1, $2, 'f1', 'x', 'p', 'n', 'application/pdf', 1)", [hook.webhook_id, hook.secret])), /permission denied/);
+    const t = await target("f1");
+    assert(t.conversation_id === general && t.already_posted === false, JSON.stringify(t));
+    await expectError(post("f1", `${dm}/app/a.pdf`), /path does not match/);
+    await expectError(post("f1", `${general}/app/a.pdf`, 40 * 1024 * 1024), /smaller than/);
+    assert((await target("f1")).already_posted === false, "a failed post used up the key");
+    const first = await post("f1", `${general}/app/a.pdf`);
+    assert(first.posted === true, JSON.stringify(first));
+    const file = await as(alice, ({ q }) => q("select file_name, uploader_id from public.attachments where message_id = $1", [first.message_id]));
+    assert(file.length === 1 && file[0].uploader_id === null, JSON.stringify(file));
+    assert((await as(mallory, ({ q }) => q("select 1 from public.attachments where message_id = $1", [first.message_id]))).length === 0, "outsider sees the file");
+    const again = await post("f1", `${general}/app/b.pdf`);
+    assert(again.posted === false && again.message_id === first.message_id, JSON.stringify(again));
+    await as(manager, ({ q }) => q("select public.delete_app_message($1)", [first.message_id]));
+    assert((await target("f1")).already_posted === true, "a deleted report would be posted again");
+    await expectError(as(manager, ({ q }) => q("select 1 from public.webhook_files")), /permission denied/);
+    // A member's own path rule is as before.
+    const own = await as(alice, ({ one }) => one("insert into public.messages (conversation_id, sender_id, body) values ($1, $2, 'mine') returning id", [general, alice]));
+    await expectError(as(alice, ({ q }) => q("insert into public.attachments (message_id, conversation_id, uploader_id, object_path, file_name, mime_type, size_bytes) values ($1, $2, $3, $4, 'x.pdf', 'application/pdf', 10)", [own.id, general, alice, `${general}/app/x.pdf`])), /path does not match/);
+    await as(manager, ({ q }) => q("select public.revoke_incoming_webhook($1)", [hook.webhook_id]));
+    await expectError(target("f2"), /wrong secret/);
+  });
+
   await check("channel forms: owners add them, members open them, the reply is posted as the member", async () => {
     const url = "https://suite.diwakarsolar.test/api/connect/forms/daily-generation";
     await expectError(as(alice, ({ q }) => q("select * from public.create_app_form($1, 'Daily generation', null, $2)", [general, url])), /Only team owners/);
