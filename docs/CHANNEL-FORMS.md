@@ -487,3 +487,20 @@ If the time changes, change `postsAt` in `src/lib/site-report.server.ts` too.
   It is then listed under that channel's **Incoming webhooks** as "Sites daily report";
   removing it there stops the report.
 - Needs `supabase/migrations/20261228000100_sites_daily_report.sql`.
+
+## 12. Reports from Google Drive
+
+The O&M team's report PDFs arrive in a Google Drive folder ("2026 Generation Data", "2027
+Generation Data"). `docs/integrations/drive-daily-report.gs` is a Google Apps Script that looks
+there every 10 minutes and posts each new PDF in the channel through an incoming webhook.
+
+- **Setup:** create an incoming webhook in the channel; at script.google.com, with an account that
+  can open the folder, make a project with the script; add `CONNECT_URL` and `CONNECT_SECRET` under
+  Project Settings → Script Properties; run `setup`, then `postLatest` to try it.
+- **What is posted:** PDFs that arrive after `setup` was run, in the folder or any folder inside it.
+  `NAME_CONTAINS` in the script limits it to some names. Google Sheets are not posted.
+- **Never twice:** Connect keeps each Drive file's id (`webhook_files`), also after the post is deleted.
+- **If Connect can't be reached,** the file is tried again at the next run and Google e-mails the script's owner.
+- **The endpoint:** `POST /api/hooks/<id>` with `multipart/form-data`: `file` (PDF, PNG, JPG or XLSX,
+  up to 9 MB), `key` and optionally `text`.
+- Needs `supabase/migrations/20261231000100_webhook_files.sql`.
