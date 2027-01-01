@@ -153,12 +153,12 @@ function reports_(sheets) {
   return Object.keys(byDay).sort().reverse().map(function (d) { return byDay[d]; });
 }
 
-/** Cuts the tab into its reports. Each begins with a row "Date- 25 DECEMBER 2026". */
+/** Cuts the tab into its reports. Each begins with a row that has "31 December 2026" or "Date- 25 DECEMBER 2026" in a cell. */
 function blocks_(values, cut) {
   var starts = [];
   values.forEach(function (row, i) {
     for (var c = 0; c < row.length; c++) {
-      var m = row[c].match(/^\s*date\s*[-:\u2013]?\s*(\d{1,2})\s+([a-z]{3})[a-z]*\.?,?\s+(20\d\d)\b/i);
+      var m = row[c].match(/^\s*(?:date\s*[-:\u2013]?\s*)?(\d{1,2})\s+([a-z]{3})[a-z]*\.?,?\s+(20\d\d)\s*$/i);
       if (m && MONTHS.indexOf(m[2].toLowerCase()) >= 0) { starts.push({ row: i, day: month_(m[3], m[2]) + '-' + two_(Number(m[1])) }); return; }
     }
   });
