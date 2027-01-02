@@ -134,7 +134,7 @@ export function TableCardView({
     try {
       const { tableSnapshot, downloadBlob, copyImage } =
         await import("@/lib/table-snapshot");
-      const blob = card.bands ? await (await import("@/lib/report-page")).reportPicture(card) : await tableSnapshot(card, note);
+      const blob = card.bands ? await (await import("@/lib/report-page")).reportPicture(card, source) : await tableSnapshot(card, note);
       downloadBlob(blob, fileName(card, "png"));
       const copied = await copyImage(blob);
       push({
@@ -160,7 +160,7 @@ export function TableCardView({
     setBusy("pdf");
     try {
       const [{ reportPdf }, { downloadBlob }] = await Promise.all([import("@/lib/report-page"), import("@/lib/table-snapshot")]);
-      downloadBlob(await reportPdf(card), fileName(card, "pdf"));
+      downloadBlob(await reportPdf(card, source), fileName(card, "pdf"));
     } catch (e) {
       push({ tone: "error", title: "Couldn't make the PDF", description: e instanceof Error ? e.message : undefined });
     } finally {
@@ -277,7 +277,9 @@ export function TableCardView({
                                 : "min-w-[180px] max-w-[320px]"
                               : card.bands && ci === 1
                                 ? "leading-snug"
-                                : "whitespace-nowrap",
+                                : v.includes("\n")
+                                  ? "whitespace-pre leading-snug"
+                                  : "whitespace-nowrap",
                             align(ci) === "right" && "tabular-nums",
                           )}
                         >

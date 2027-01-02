@@ -19,14 +19,35 @@ export const BAND_COLORS = {
   total: { bg: "#D2EFE9", fg: NAVY },
 } as const;
 const FLAG = "#B94313";
-/** Where each of the report's 12 columns starts. */
-const COLS = [24, 54, 200, 265, 331, 407, 475, 513, 571, 625, 692, 743, 1056];
+/** Where each of the report's 12 columns starts. Any other table gets its widths from its own text. */
+const REPORT_COLS = [24, 54, 200, 265, 331, 407, 475, 513, 571, 625, 692, 743, 1056];
 const GAP = 0.6;
 
-/** Draws the report; `scale` is pixels per point. */
-export function drawReportPage(card: TableCard, scale: number): HTMLCanvasElement {
+const cellLines = (value: unknown) => String(value ?? "").split("\n");
+/** "DC capacity (kWp)": the unit goes on its own line, except in "PR (%)". */
+const headerLines = (header: string) => {
+  const unit = /^(.{5,}) (\(.+\))$/.exec(header);
+  return unit ? [unit[1]!, unit[2]!] : [header];
+};
+
+/** Where each column starts, and where the last one ends: as wide as its text, with the remarks in the space that is left. */
+function columnStarts(card: TableCard, ctx: CanvasRenderingContext2D): number[] {
+  if (card.columns.length === REPORT_COLS.length - 1) return REPORT_COLS;
+  const last = card.columns.length - 1;
+  ctx.font = `bold 9px ${FONT}`;
+  const widths = card.columns.slice(0, last).map((c, i) => 12 + Math.max(18, ...[...headerLines(c.header), ...card.rows.flatMap((r) => cellLines(r[i]))].map((l) => ctx.measureText(l).width)));
+  const used = widths.reduce((s, w) => s + w, 0);
+  const room = WIDTH - Math.min(313, Math.max(200, WIDTH - used));
+  const starts = [LEFT];
+  for (const w of widths) starts.push(starts.at(-1)! + (used > room ? (w * room) / used : w + (room - used) / last));
+  return [...starts, LEFT + WIDTH];
+}
+
+/** Draws the report; `scale` is pixels per point. `source` is the app that posted it. */
+export function drawReportPage(card: TableCard, scale: number, source: string): HTMLCanvasElement {
   const probe = document.createElement("canvas").getContext("2d")!;
   const last = card.columns.length - 1;
+  const COLS = columnStarts(card, probe);
   probe.font = `8.4px ${FONT}`;
   const remarks = card.rows.map((r) => wrap(probe, String(r[last] ?? ""), COLS[last + 1]! - COLS[last]! - 10));
 
@@ -34,7 +55,7 @@ export function drawReportPage(card: TableCard, scale: number): HTMLCanvasElemen
   const bands = card.bands ?? [];
   const bandsH = 44 + 15 * Math.max(1, ...bands.map((b) => b.items.length));
   const tableTop = 80 + bandsH + 12;
-  const need = [34, ...remarks.map((l) => Math.max(34, l.length * 11 + 11))];
+  const need = [34, ...remarks.map((l, i) => Math.max(34, Math.max(l.length, ...card.rows[i]!.map((v) => cellLines(v).length)) * 11 + 11))];
   const least = need.reduce((s, h) => s + h + GAP, -GAP);
   const tableH = Math.max(860.4 - tableTop, least);
   const heights = need.map((h) => h + (tableH - least) / need.length);
@@ -84,9 +105,7 @@ export function drawReportPage(card: TableCard, scale: number): HTMLCanvasElemen
   const align = (i: number): CanvasTextAlign => (card.columns[i]!.align === "center" ? "center" : "left");
   fill(NAVY, LEFT, y, WIDTH, heights[0]!);
   card.columns.forEach((c, i) => {
-    // "DC capacity (kWp)": the unit goes on its own line, except in "PR (%)".
-    const unit = /^(.{5,}) (\(.+\))$/.exec(c.header);
-    const lines = unit ? [unit[1]!, unit[2]!] : [c.header];
+    const lines = headerLines(c.header);
     lines.forEach((l, j) => text(l, at(i), y + heights[0]! / 2 + (j - (lines.length - 1) / 2) * 11, i === last ? 8.4 : 9, { bold: true, color: "#FFFFFF", align: align(i) }));
   });
   y += heights[0]! + GAP;
@@ -98,7 +117,7 @@ export function drawReportPage(card: TableCard, scale: number): HTMLCanvasElemen
     fill(tone ? BAND_COLORS[tone].bg : "#F4F6F8", LEFT, y, WIDTH, h);
     card.columns.forEach((c, ci) => {
       const color = flagged.has(`${ri}:${ci}`) ? FLAG : NAVY;
-      const lines = ci === last ? remarks[ri]! : [String(r[ci] ?? "")];
+      const lines = ci === last ? remarks[ri]! : cellLines(r[ci]);
       lines.forEach((l, j) =>
         text(l, at(ci), y + h / 2 + (j - (lines.length - 1) / 2) * 11, ci === last ? 8.4 : 9, {
           bold: c.bold || tone === "total",
@@ -113,18 +132,19 @@ export function drawReportPage(card: TableCard, scale: number): HTMLCanvasElemen
 
   if (card.footer) text(card.footer, LEFT, y + 18, 10, { max: WIDTH });
   fill("#EFF6F8", LEFT, pageH - 40, WIDTH, 27);
-  text("Source: Daily generation forms, Diwakar Connect   /   Daily Report", LEFT + 8, pageH - 26.5, 9, { bold: true, color: "#18776B" });
+  // Connect's own report has no link; one from another app names that app.
+  text(card.link ? `Source: ${source}, shared in Diwakar Connect` : "Source: Daily generation forms, Diwakar Connect   /   Daily Report", LEFT + 8, pageH - 26.5, 9, { bold: true, color: "#18776B" });
   return canvas;
 }
 
 const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("The picture could not be made."))), type, quality));
 
-export const reportPicture = (card: TableCard) => toBlob(drawReportPage(card, 2), "image/png");
+export const reportPicture = (card: TableCard, source: string) => toBlob(drawReportPage(card, 2, source), "image/png");
 
 /** The report as a one-page PDF: the page as a sharp picture on a sheet of the same size. */
-export async function reportPdf(card: TableCard): Promise<Blob> {
-  const canvas = drawReportPage(card, 3);
+export async function reportPdf(card: TableCard, source: string): Promise<Blob> {
+  const canvas = drawReportPage(card, 3, source);
   const jpeg = new Uint8Array(await (await toBlob(canvas, "image/jpeg", 0.92)).arrayBuffer());
   const pageH = ((canvas.height / canvas.width) * W).toFixed(2);
   const enc = new TextEncoder();

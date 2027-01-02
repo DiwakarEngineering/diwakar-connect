@@ -4,7 +4,7 @@
  * The O&M team keeps one Google Sheet a month ("Sites DC Load Dec 2026") in the Drive folder
  * below, in "2026 Generation Data", "2027 Generation Data"... Its "Daily Report" tab gets a new
  * report every morning. Every 10 minutes this script looks there and posts a new day's report in
- * the Connect channel as a table, with Snapshot, Excel and a link to the sheet under it. A day is
+ * the Connect channel as a table in the sheet's colours, with Snapshot, Excel, PDF and a link to the sheet. A day is
  * posted once. The sheets are only read, never changed.
  *
  * Setup (once): Project Settings -> Script Properties -> add
@@ -19,6 +19,7 @@
 var FOLDERS = ['1hqk-dvVlnC-fNtpyIlaSyhrmu8muxTS-'];
 var TAB = 'Daily Report';
 var TITLE = 'Sites Daily Performance Report';
+var HEADING = 'Solar Daily Generation Performance Report';
 var ZONE = 'Asia/Kolkata';
 // A report with a site at 0 waits for the team to fill it, until this time on the next day.
 var WAIT_UNTIL = '11:30';
@@ -26,7 +27,12 @@ var WAIT_UNTIL = '11:30';
 var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 var LAST_DAYS = 14;               // older reports are never posted
 var TOP_ROWS = 400;               // the newest reports are at the top of the tab
-var CRITICAL_BELOW = 1;           // daily yield in kWh/kWp, the sheet's red band
+// The sheet's colour bands, by daily yield (kWh/kWp, not rounded).
+var BANDS = [
+  { tone: 'good', label: 'GREEN', title: 'Good performance', range: '2.00 or higher', from: 2 },
+  { tone: 'warn', label: 'YELLOW', title: 'Needs monitoring', range: '1.00 to < 2.00', from: 1 },
+  { tone: 'bad', label: 'RED', title: 'Critical - Immediate action', range: '< 1.00', from: -Infinity }
+];
 
 /** Run once by hand: checks everything, starts the timer. Reports already there are not posted. */
 function setup() {
@@ -193,7 +199,8 @@ function blocks_(values, cut) {
     while (width > 1 && !values[head][width - 1].trim()) width--;
     var sites = [], empty = [], total = null;
     for (var j = head + 1; j < end; j++) {
-      if (/^(all sites|total|grand total|\d+ of \d+ sites)\s*$/i.test(values[j][nameCol].trim())) total = values[j].slice(0, width);
+      // "Reporting sites" or "All sites": no number in front, and a generation.
+      if (sites.length && !total && !values[j][0].trim() && values[j][nameCol].trim() && amount_(values[j][genCol]) > 0) total = values[j].slice(0, width);
       if (!/^\s*\d+(\.0+)?\s*$/.test(values[j][0]) || !values[j][nameCol].trim()) continue;
       sites.push(values[j].slice(0, width));
       if (!/#/.test(values[j][genCol]) && !(amount_(values[j][genCol]) > 0)) empty.push(values[j][nameCol].split(/\s*-/)[0].trim());
@@ -229,48 +236,57 @@ function send_(to, r) {
 function text_(r) {
   return 'Dear Team,\nPlease find below the ' + TITLE + ' for ' + nice_(r.day) + '.' +
     (r.empty.length ? '\nNo generation in the sheet: ' + r.empty.join(', ') + '.' : '') +
-    '\n\nThis is a system-generated report from the O&M team\'s Google Sheet. Use Snapshot or Excel under the table to save the full report.';
+    '\n\nThis is a system-generated report from the O&M team\'s Google Sheet. Use Snapshot, Excel or PDF under the table to save the full report.';
 }
 
-/** The report as a table card: the sheet's own columns, every site, and the totals row if the sheet has one. */
+/** The report as a table card in the sheet's colours: its own columns, every site, and its totals row if it has one. */
 function card_(r) {
-  var head = r.head.map(oneLine_);
+  var head = r.head.map(function (h) { return h.trim().replace(/\s+/g, ' '); }), last = head.length - 1;
   var yieldCol = find_(head, /^(daily yield|specific yield|s\.?\s?y\b)/i), dcCol = find_(head, /^dc(?!\s*cuf)/i);
-  var kwh = 0, dc = 0, best = null, critical = 0;
+  var kwh = 0, dc = 0, best = null, tones = [];
+  var bands = BANDS.map(function (b) { return { tone: b.tone, label: b.label, title: b.title, range: b.range, items: [] }; });
   r.rows.forEach(function (row) {
-    var gen = amount_(row[r.genCol]);
-    if (!(gen > 0)) return;
+    var gen = amount_(row[r.genCol]), kwp = dcCol < 0 ? NaN : amount_(row[dcCol]), name = row[r.nameCol].trim().replace(/\s+/g, ' ');
+    var y = kwp > 0 ? gen / kwp : yieldCol < 0 ? NaN : amount_(row[yieldCol]);
+    if (!(gen > 0) || isNaN(y)) { tones.push(null); return; }
     kwh += gen;
-    dc += dcCol < 0 ? 0 : amount_(row[dcCol]) || 0;
-    var y = yieldCol < 0 ? NaN : amount_(row[yieldCol]);
-    if (isNaN(y)) return;
-    if (y < CRITICAL_BELOW) critical++;
-    if (!best || y > best.y) best = { y: y, name: oneLine_(row[r.nameCol]).split(/\s*-/)[0] };
+    dc += kwp || 0;
+    var b = 0;
+    while (y < BANDS[b].from) b++;
+    bands[b].items.push({ name: name, value: y.toFixed(2) });
+    tones.push(BANDS[b].tone);
+    if (!best || y > best.y) best = { y: y, name: name };
   });
   var fromSheet = function (col, otherwise) { var n = r.total && col >= 0 ? amount_(r.total[col]) : NaN; return n > 0 ? n : otherwise; };
   var allYield = fromSheet(yieldCol, dc ? kwh / dc : NaN);
-  var rows = r.rows.concat(r.total ? [r.total] : []).map(function (row) {
-    return row.map(function (v, c) { return c === 0 ? v.trim().replace(/\.0+$/, '') : oneLine_(v).slice(0, 1000); });
-  });
   return {
     type: 'table',
-    title: TITLE,
-    subtitle: nice_(r.day).replace(/ ([A-Z][a-z]{2})[a-z]* /, ' $1 ') + ' · ' + weekday_(r.day) + ' · ' + (r.empty.length ? (r.sites - r.empty.length) + ' of ' : '') + r.sites + ' sites',
+    style: 'report',
+    title: HEADING,
+    subtitle: nice_(r.day),
     summary: [
+      { label: 'Sites', value: (r.sites - r.empty.length) + ' of ' + r.sites },
       { label: 'Generation', value: number_(fromSheet(r.genCol, kwh)) + ' kWh' },
       { label: 'Daily yield', value: isNaN(allYield) ? '–' : allYield.toFixed(2) + ' kWh/kWp' },
-      { label: 'Best site', value: best ? best.name + ' (' + best.y.toFixed(2) + ')' : '–' },
-      { label: 'Critical (below ' + CRITICAL_BELOW.toFixed(2) + ')', value: yieldCol < 0 ? '–' : String(critical) }
+      { label: 'Highest yield', value: best ? best.name + ' (' + best.y.toFixed(2) + ' kWh/kWp)' : '–' }
     ],
+    bands: bands,
     columns: head.map(function (h, c) {
       var col = { header: (h || '-').slice(0, 60) };
-      var numbers = rows.every(function (row) { return /^([-+]?[\d,]*\.?\d+\s*[%°]?|–|-|)$/.test(row[c]); });
-      if (numbers) col.align = c === 0 || /rank/i.test(h) ? 'center' : 'right';
+      if (c !== r.nameCol && c !== last) col.align = 'center';
+      if (c === r.nameCol || c === r.genCol || c === yieldCol || /^rank$/i.test(h)) col.bold = true;
       return col;
     }),
-    rows: rows,
-    rowTones: rows.map(function (row, i) { return i >= r.rows.length ? 'total' : null; }),
-    footer: 'From the Google Sheet "' + r.sheet + '"',
+    rows: r.rows.concat(r.total ? [r.total] : []).map(function (row) {
+      return row.map(function (v, c) {
+        if (c === 0) return v.trim().replace(/\.0+$/, '');
+        // Outage times keep their own lines; the name and the remarks are one text.
+        var lines = v.split('\n').map(function (l) { return l.trim().replace(/\s+/g, ' '); }).filter(String);
+        return lines.join(c === last || c === r.nameCol ? ' ' : '\n').slice(0, 1000);
+      });
+    }),
+    rowTones: tones.concat(r.total ? ['total'] : []),
+    footer: 'Colour bands use unrounded daily yield (kWh/kWp). From the Google Sheet "' + r.sheet + '".',
     link: { label: 'Open sheet', url: 'https://docs.google.com/spreadsheets/d/' + r.id + '/edit#gid=' + r.gid + '&range=A' + r.first }
   };
 }
@@ -282,11 +298,8 @@ function find_(row, pattern) {
 function print_(rows) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(rows), Utilities.Charset.UTF_8));
 }
-/** Times on several lines become "08:28 – 09:20, 12:10 – 12:17"; other line breaks become spaces. */
-function oneLine_(v) { return v.trim().replace(/(\d)\s*\n\s*(?=\d)/g, '$1, ').replace(/\s+/g, ' '); }
 function amount_(v) { var s = v.replace(/[,\s%]/g, ''); return s ? Number(s) : NaN; }
 function number_(n) { return n.toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ','); }
-function weekday_(day) { return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date(day + 'T00:00:00Z').getUTCDay()]; }
 function two_(n) { return (n < 10 ? '0' : '') + n; }
 function month_(year, name) { return year + '-' + two_(MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1); }
 function day_(ms) { return Utilities.formatDate(new Date(ms), ZONE, 'yyyy-MM-dd'); }
