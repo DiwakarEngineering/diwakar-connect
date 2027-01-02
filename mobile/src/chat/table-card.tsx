@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
+  Alert,
   Linking,
   Pressable,
   ScrollView,
@@ -8,10 +9,13 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { ExternalLink, Table2 } from "lucide-react-native";
+import { Camera, ExternalLink, FileSpreadsheet, FileText, Table2, type LucideIcon } from "lucide-react-native";
 import { reuseRows, useCachedState } from "@/lib/session-cache";
+import { shareExcel, sharePdf, sharePicture } from "@/lib/share-file";
 import { supabase } from "@/lib/supabase";
+import { buildXlsx } from "@/lib/xlsx";
 import { colors } from "@/theme";
+import { BAND_TEXT, PICTURE_ROWS, ROW_TONE, TablePicture, exportName, reportHtml } from "./table-export";
 
 export type TableCard = {
   type: "table";
@@ -92,8 +96,6 @@ const TONE = {
   warn: { bg: "#FFF8E6", fg: "#92400E" },
   bad: { bg: "#FEF1F1", fg: "#9F1F1F" },
 } as const;
-const ROW_TONE = { good: "#DCF5E7", warn: "#FFF5C9", bad: "#FFE3E2", total: "#D2EFE9" } as const;
-const BAND_TEXT = { good: "#12613E", warn: "#755500", bad: "#972E35" } as const;
 const PREVIEW = 10;
 
 /** The table as a card in the chat, laid out like the sheet: scroll sideways for more columns. */
@@ -108,6 +110,8 @@ export function TableCardView({
 }) {
   const { width } = useWindowDimensions();
   const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState<"snapshot" | "excel" | "pdf" | null>(null);
+  const picture = useRef<ComponentRef<typeof View>>(null);
   const report = card.style === "report";
   const flagged = useMemo(() => new Set((card.flags ?? []).map(([r, c]) => `${r}:${c}`)), [card]);
   const rows = all || report ? card.rows : card.rows.slice(0, PREVIEW);
@@ -133,6 +137,27 @@ export function TableCardView({
     !!introText &&
     introText !== card.title &&
     introText !== [card.title, card.subtitle].filter(Boolean).join(" · ");
+
+  /** Makes the file and opens the phone's Share menu with it. */
+  async function send(kind: "snapshot" | "excel" | "pdf") {
+    setBusy(kind);
+    try {
+      // The button shows that it is working, and the picture is laid out, before the work starts.
+      await new Promise((done) => setTimeout(done, kind === "snapshot" ? 400 : 50));
+      if (kind === "snapshot") await sharePicture(picture, exportName(card, "png"));
+      else if (kind === "pdf") {
+        const page = reportHtml(card, source);
+        await sharePdf(page.html, page.width, page.height, exportName(card, "pdf"));
+      } else {
+        const footer = [card.footer, `System-generated report from ${source}, shared in Diwakar Connect.`].filter(Boolean).join(" · ");
+        await shareExcel(buildXlsx({ sheetName: card.title, ...card, intro: showIntro ? introText : undefined, footer }), exportName(card, "xlsx"));
+      }
+    } catch (e) {
+      Alert.alert("Couldn't make the file", e instanceof Error ? e.message : "Please try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   return (
     <View style={{ gap: 6 }}>
@@ -280,18 +305,24 @@ export function TableCardView({
             </Pressable>
           ) : null}
         </View>
-        {card.link ? (
-          <Pressable
-            accessibilityRole="link"
-            onPress={() => void Linking.openURL(card.link!.url)}
-            style={st.link}
-          >
-            <ExternalLink size={14} color={colors.brand700} />
-            <Text style={st.linkText}>{card.link.label}</Text>
-          </Pressable>
-        ) : null}
+        <View style={st.actions}>
+          {card.rows.length <= PICTURE_ROWS ? <Action icon={Camera} label={busy === "snapshot" ? "Saving..." : "Snapshot"} disabled={busy !== null} onPress={() => void send("snapshot")} /> : null}
+          <Action icon={FileSpreadsheet} label={busy === "excel" ? "Preparing..." : "Excel"} disabled={busy !== null} onPress={() => void send("excel")} />
+          {card.bands ? <Action icon={FileText} label={busy === "pdf" ? "Preparing..." : "PDF"} disabled={busy !== null} onPress={() => void send("pdf")} /> : null}
+          {card.link ? <Action icon={ExternalLink} label={card.link.label} role="link" onPress={() => void Linking.openURL(card.link!.url)} /> : null}
+        </View>
       </View>
+      {busy === "snapshot" ? <TablePicture ref={picture} card={card} source={source} /> : null}
     </View>
+  );
+}
+
+function Action({ icon: Icon, label, onPress, disabled, role = "button" }: { icon: LucideIcon; label: string; onPress: () => void; disabled?: boolean; role?: "button" | "link" }) {
+  return (
+    <Pressable accessibilityRole={role} disabled={disabled} onPress={onPress} hitSlop={4} style={[st.link, disabled && { opacity: 0.5 }]}>
+      <Icon size={14} color={colors.brand700} />
+      <Text style={st.linkText}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -393,14 +424,13 @@ const st = StyleSheet.create({
   },
   footText: { flex: 1, fontSize: 11, color: colors.ink500 },
   footBtn: { fontSize: 12, fontWeight: "700", color: colors.brand700 },
+  actions: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 4, borderTopWidth: 1, borderTopColor: colors.line },
   link: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: colors.line,
+    gap: 5,
+    paddingHorizontal: 7,
+    paddingVertical: 10,
   },
   linkText: { fontSize: 13, fontWeight: "600", color: colors.brand700 },
 });
