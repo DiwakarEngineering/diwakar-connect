@@ -3,15 +3,16 @@
  *
  * The O&M team keeps one Google Sheet a month ("Sites DC Load Dec 2026") in the Drive folder
  * below, in "2026 Generation Data", "2027 Generation Data"... Its "Daily Report" tab gets a new
- * report every morning. Every 10 minutes this script looks there, makes a PDF of a new day's
- * report as it looks in the sheet, and posts it in the Connect channel. A day is posted once.
- * The sheets are only read, never changed.
+ * report every morning. Every 10 minutes this script looks there and posts a new day's report in
+ * the Connect channel as a table, with Snapshot, Excel and a link to the sheet under it. A day is
+ * posted once. The sheets are only read, never changed.
  *
  * Setup (once): Project Settings -> Script Properties -> add
  *     CONNECT_URL     the webhook address from Connect
  *     CONNECT_SECRET  its secret
  * then run  setup  and allow access. The log lists what it found.
- * To post the newest report that is already there, run  postLatest.
+ * To post the newest report that is already there, run  postLatest  (again: updates the same post).
+ * To post the reports of the last 7 days, run  postLastWeek.
  */
 
 // The folder's id from its link.
@@ -25,7 +26,7 @@ var WAIT_UNTIL = '11:30';
 var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 var LAST_DAYS = 14;               // older reports are never posted
 var TOP_ROWS = 400;               // the newest reports are at the top of the tab
-var MAX_BYTES = 9 * 1024 * 1024;
+var CRITICAL_BELOW = 1;           // daily yield in kWh/kWp, the sheet's red band
 
 /** Run once by hand: checks everything, starts the timer. Reports already there are not posted. */
 function setup() {
@@ -74,6 +75,12 @@ function postLatest() {
   var newest = reports_()[0];
   if (!newest) { console.log('No report found. Run showFolder to see what is there.'); return; }
   send_(settings_(), newest);
+}
+
+/** Posts the reports of the last 7 days, oldest first. One that is already there as a table is updated. */
+function postLastWeek() {
+  var to = settings_(), from = day_(Date.now() - 7 * 86400000);
+  reports_().filter(function (r) { return r.day >= from; }).reverse().forEach(function (r) { send_(to, r); });
 }
 
 /** Lists the monthly sheets it found and the newest reports in the ones it reads. */
@@ -141,7 +148,16 @@ function reports_(sheets) {
   (sheets || current_(sheets_())).forEach(function (s) {
     var tab = SpreadsheetApp.openById(s.id).getSheetByName(TAB);
     if (!tab || !tab.getLastRow()) return;
-    var values = tab.getRange(1, 1, Math.min(tab.getLastRow(), TOP_ROWS), Math.min(tab.getLastColumn(), 20)).getDisplayValues();
+    var range = tab.getRange(1, 1, Math.min(tab.getLastRow(), TOP_ROWS), Math.min(tab.getLastColumn(), 20));
+    var values = range.getDisplayValues(), real = null;
+    // "####" is a number that is too wide for its column: take the number itself.
+    values.forEach(function (row, i) {
+      row.forEach(function (v, c) {
+        if (!/^\s*#{2,}\s*$/.test(v)) return;
+        real = real || range.getValues();
+        if (typeof real[i][c] === 'number') row[c] = number_(real[i][c]);
+      });
+    });
     blocks_(values, tab.getLastRow() > TOP_ROWS).forEach(function (r) {
       if (r.day > today) return;
       r.sheet = s.name; r.id = s.id; r.gid = tab.getSheetId();
@@ -175,29 +191,29 @@ function blocks_(values, cut) {
     if (head < 0 || genCol < 0) return;
     var width = values[head].length;
     while (width > 1 && !values[head][width - 1].trim()) width--;
-    var sites = 0, empty = [];
+    var sites = [], empty = [], total = null;
     for (var j = head + 1; j < end; j++) {
+      if (/^(all sites|total|grand total|\d+ of \d+ sites)\s*$/i.test(values[j][nameCol].trim())) total = values[j].slice(0, width);
       if (!/^\s*\d+(\.0+)?\s*$/.test(values[j][0]) || !values[j][nameCol].trim()) continue;
-      sites++;
-      var kwh = Number(values[j][genCol].replace(/[,\s]/g, ''));
-      // "####" is a number that is too wide for its column.
-      if (!/#/.test(values[j][genCol]) && !(kwh > 0)) empty.push(values[j][nameCol].split(/\s*-/)[0].trim());
+      sites.push(values[j].slice(0, width));
+      if (!/#/.test(values[j][genCol]) && !(amount_(values[j][genCol]) > 0)) empty.push(values[j][nameCol].split(/\s*-/)[0].trim());
     }
-    if (!sites) return;
-    out.push({ day: s.day, first: s.row + 1, last: end, columns: width, sites: sites, empty: empty, print: print_(values.slice(s.row, end)) });
+    if (!sites.length) return;
+    out.push({ day: s.day, first: s.row + 1, last: end, head: values[head].slice(0, width), rows: sites, total: total, nameCol: nameCol, genCol: genCol, sites: sites.length, empty: empty, print: print_(values.slice(s.row, end)) });
   });
   return out;
 }
 
-/** 'done': posted or already there. 'again': try next time. */
+/** 'done': posted. 'again': try next time. */
 function send_(to, r) {
   var res;
   try {
-    var note = r.empty.length ? '\nNo generation in the sheet: ' + r.empty.join(', ') : '';
     res = UrlFetchApp.fetch(to.url, {
       method: 'post',
+      contentType: 'application/json',
       headers: { Authorization: 'Bearer ' + to.secret },
-      payload: { key: 'daily-report-' + r.day, text: '📄 ' + TITLE + '\n' + nice_(r.day) + note, file: pdf_(r) },
+      // With the same key again Connect updates the post it already has.
+      payload: JSON.stringify({ key: 'daily-report-' + r.day, text: text_(r), card: card_(r) }),
       muteHttpExceptions: true
     });
   } catch (e) {
@@ -205,21 +221,58 @@ function send_(to, r) {
     return 'again';
   }
   var code = res.getResponseCode(), said = res.getContentText();
-  console.log(r.day + ': ' + (code === 200 ? (JSON.parse(said).posted ? 'posted in Connect' : 'was already posted') : 'Connect answered ' + code + ' ' + said.slice(0, 300)));
+  console.log(r.day + ': ' + (code === 200 ? 'posted in Connect' : 'Connect answered ' + code + ' ' + said.slice(0, 300)));
   return code === 200 ? 'done' : 'again';
 }
 
-/** The report's rows as one landscape A4 page, made by Google Sheets itself. */
-function pdf_(r) {
-  var url = 'https://docs.google.com/spreadsheets/d/' + r.id + '/export?format=pdf&gid=' + r.gid +
-    '&range=' + encodeURIComponent('A' + r.first + ':' + String.fromCharCode(64 + r.columns) + r.last) +
-    '&size=A4&portrait=false&scale=4&horizontal_alignment=CENTER&vertical_alignment=TOP&gridlines=false&sheetnames=false&printtitle=false&pagenum=UNDEFINED&fzr=false' +
-    '&top_margin=0.3&bottom_margin=0.3&left_margin=0.3&right_margin=0.3';
-  var res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
-  var blob = res.getBlob();
-  if (res.getResponseCode() !== 200 || blob.getDataAsString().slice(0, 4) !== '%PDF') throw new Error('Google Sheets gave no PDF (' + res.getResponseCode() + ').');
-  if (blob.getBytes().length > MAX_BYTES) throw new Error('The PDF is larger than 9 MB.');
-  return blob.setName('Sites-Daily-Performance-' + r.day + '.pdf');
+/** The message above the table. */
+function text_(r) {
+  return 'Dear Team,\nPlease find below the ' + TITLE + ' for ' + nice_(r.day) + '.' +
+    (r.empty.length ? '\nNo generation in the sheet: ' + r.empty.join(', ') + '.' : '') +
+    '\n\nThis is a system-generated report from the O&M team\'s Google Sheet. Use Snapshot or Excel under the table to save the full report.';
+}
+
+/** The report as a table card: the sheet's own columns, every site, and the totals row if the sheet has one. */
+function card_(r) {
+  var head = r.head.map(oneLine_);
+  var yieldCol = find_(head, /^(daily yield|specific yield|s\.?\s?y\b)/i), dcCol = find_(head, /^dc(?!\s*cuf)/i);
+  var kwh = 0, dc = 0, best = null, critical = 0;
+  r.rows.forEach(function (row) {
+    var gen = amount_(row[r.genCol]);
+    if (!(gen > 0)) return;
+    kwh += gen;
+    dc += dcCol < 0 ? 0 : amount_(row[dcCol]) || 0;
+    var y = yieldCol < 0 ? NaN : amount_(row[yieldCol]);
+    if (isNaN(y)) return;
+    if (y < CRITICAL_BELOW) critical++;
+    if (!best || y > best.y) best = { y: y, name: oneLine_(row[r.nameCol]).split(/\s*-/)[0] };
+  });
+  var fromSheet = function (col, otherwise) { var n = r.total && col >= 0 ? amount_(r.total[col]) : NaN; return n > 0 ? n : otherwise; };
+  var allYield = fromSheet(yieldCol, dc ? kwh / dc : NaN);
+  var rows = r.rows.concat(r.total ? [r.total] : []).map(function (row) {
+    return row.map(function (v, c) { return c === 0 ? v.trim().replace(/\.0+$/, '') : oneLine_(v).slice(0, 1000); });
+  });
+  return {
+    type: 'table',
+    title: TITLE,
+    subtitle: nice_(r.day).replace(/ ([A-Z][a-z]{2})[a-z]* /, ' $1 ') + ' · ' + weekday_(r.day) + ' · ' + (r.empty.length ? (r.sites - r.empty.length) + ' of ' : '') + r.sites + ' sites',
+    summary: [
+      { label: 'Generation', value: number_(fromSheet(r.genCol, kwh)) + ' kWh' },
+      { label: 'Daily yield', value: isNaN(allYield) ? '–' : allYield.toFixed(2) + ' kWh/kWp' },
+      { label: 'Best site', value: best ? best.name + ' (' + best.y.toFixed(2) + ')' : '–' },
+      { label: 'Critical (below ' + CRITICAL_BELOW.toFixed(2) + ')', value: yieldCol < 0 ? '–' : String(critical) }
+    ],
+    columns: head.map(function (h, c) {
+      var col = { header: (h || '-').slice(0, 60) };
+      var numbers = rows.every(function (row) { return /^([-+]?[\d,]*\.?\d+\s*[%°]?|–|-|)$/.test(row[c]); });
+      if (numbers) col.align = c === 0 || /rank/i.test(h) ? 'center' : 'right';
+      return col;
+    }),
+    rows: rows,
+    rowTones: rows.map(function (row, i) { return i >= r.rows.length ? 'total' : null; }),
+    footer: 'From the Google Sheet "' + r.sheet + '"',
+    link: { label: 'Open sheet', url: 'https://docs.google.com/spreadsheets/d/' + r.id + '/edit#gid=' + r.gid + '&range=A' + r.first }
+  };
 }
 
 function find_(row, pattern) {
@@ -229,6 +282,11 @@ function find_(row, pattern) {
 function print_(rows) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(rows), Utilities.Charset.UTF_8));
 }
+/** Times on several lines become "08:28 – 09:20, 12:10 – 12:17"; other line breaks become spaces. */
+function oneLine_(v) { return v.trim().replace(/(\d)\s*\n\s*(?=\d)/g, '$1, ').replace(/\s+/g, ' '); }
+function amount_(v) { var s = v.replace(/[,\s%]/g, ''); return s ? Number(s) : NaN; }
+function number_(n) { return n.toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ','); }
+function weekday_(day) { return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date(day + 'T00:00:00Z').getUTCDay()]; }
 function two_(n) { return (n < 10 ? '0' : '') + n; }
 function month_(year, name) { return year + '-' + two_(MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1); }
 function day_(ms) { return Utilities.formatDate(new Date(ms), ZONE, 'yyyy-MM-dd'); }
