@@ -493,20 +493,23 @@ If the time changes, change `postsAt` in `src/lib/site-report.server.ts` too.
 The O&M team keeps a Google Sheet for each month ("Sites DC Load Dec 2026") in a Drive folder, in
 "2026 Generation Data" and "2027 Generation Data". Its "Daily Report" tab gets a new report every
 morning, newest on top. `docs/integrations/drive-daily-report.gs` is a Google Apps Script that looks
-there every 10 minutes and posts each new day's report as a PDF, through an incoming webhook. It only
-reads the sheets.
+there every 10 minutes and posts each new day's report as a table card (Snapshot, Excel, PDF,
+Open sheet), through an incoming webhook. It only reads the sheets.
 
 - **Setup:** create an incoming webhook in the channel; at script.google.com, with an account that
   can open the folder, make a project with the script; add `CONNECT_URL` and `CONNECT_SECRET` under
   Project Settings → Script Properties; run `setup`, then `postLatest` to try it.
+- **The table:** in the sheet's theme (`"style": "report"` with colour bands): the sheet's own columns
+  and its totals row if it has one. A site's colour is its unrounded daily yield (generation / DC
+  capacity): green from 2.00, yellow from 1.00, red below. A site without generation has no colour.
 - **Which sheets:** this month's and last month's, found by the month and year in the name. A new
   month's sheet needs a name like "Sites DC Load Jan 2027" and a "Daily Report" tab.
 - **When:** when a report is the same at two checks in a row (10 to 20 minutes). A report with a site
   at 0 waits until 11:30 AM on the next day and then says which sites are at 0. Reports older than 14
   days are not posted.
-- **Never twice:** Connect keeps each day's key (`webhook_files`), also after the post is deleted. A
-  correction made in the sheet after the post is not posted again.
+- **Once a day:** the key `daily-report-<day>` belongs to one post. A correction made in the sheet
+  later is not picked up by itself: `postLatest` updates the newest day's post, `postLastWeek` the last 7 days.
 - **If Connect or Google can't be reached,** the report is tried again at the next run and Google e-mails the script's owner.
-- **The endpoint:** `POST /api/hooks/<id>` with `multipart/form-data`: `file` (PDF, PNG, JPG or XLSX,
-  up to 9 MB), `key` and optionally `text`.
-- Needs `supabase/migrations/20261231000100_webhook_files.sql`.
+- **Files:** the same webhook also takes a file: `POST /api/hooks/<id>` with `multipart/form-data`: `file` (PDF, PNG, JPG or XLSX,
+  up to 9 MB), `key` and optionally `text`. The same key is posted once. Needs
+  `supabase/migrations/20261231000100_webhook_files.sql`.
