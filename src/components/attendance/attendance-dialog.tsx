@@ -10,7 +10,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
-import { clock, clockAt, hours, indiaDay, NOTICE_LABEL, noticeLabel, shiftTime, STATUS_LABEL, type AttendanceStatus, type Half, type NoticeKind } from "@/lib/attendance";
+import { clock, clockAt, hours, indiaDay, NOTICE_LABEL, noticeLabel, STATUS_LABEL, type AttendanceStatus, type Half, type NoticeKind } from "@/lib/attendance";
 import { friendlyError } from "@/lib/errors";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -30,14 +30,16 @@ type RegisterRow = {
   notices?: { id: string; kind: NoticeKind; at: string | null; half: Half | null; reason: string | null }[];
   short_used?: number;
   short_per_month?: number;
-  /** Missing before the second shift database update. */
-  second_shift?: boolean;
+  /** On the late shift by the rota. Missing before its database update. */
+  late_shift?: boolean;
 };
-/** "10:00 AM to 7:00 PM", then the second shift's hours. */
-type Shifts = readonly [string, string];
-type Tab = "register" | "rules";
+/** Who is on the late shift on which weekdays (1 = Monday). */
+type Rota = { start: string; end: string; work_days: number[]; people: { user_id: string; display_name: string; days: number[] }[] };
+type Tab = "register" | "shift" | "rules";
+const TAB_LABEL: Record<Tab, string> = { register: "Register", shift: "Late shift", rules: "Rules" };
 
-const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const WEEK = DAYS.map((d) => d.slice(0, 3));
 const TONE = { present: "success", late: "warning", half_day: "info", leave: "info", absent: "danger" } as const;
 const longDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
@@ -45,16 +47,19 @@ const longDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString
 export function AttendanceDialog({ open, onClose, conversationId, channelName }: { open: boolean; onClose: () => void; conversationId: string; channelName: string }) {
   const [tab, setTab] = useState<Tab | null>(null);
   const [on, setOn] = useState<boolean | null>(null);
-  const [shifts, setShifts] = useState<Shifts | null>(null);
+  const [rota, setRota] = useState<Rota | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const check = useCallback(async () => {
-    const { data, error: e } = await getSupabaseBrowserClient().rpc("get_attendance_settings", { p_conversation_id: conversationId });
+    const supabase = getSupabaseBrowserClient();
+    const [{ data, error: e }, shift] = await Promise.all([
+      supabase.rpc("get_attendance_settings", { p_conversation_id: conversationId }),
+      // Before the rota database update this function doesn't exist: no Late shift tab.
+      supabase.rpc("get_attendance_rota", { p_conversation_id: conversationId }),
+    ]);
     if (e) return setError(friendlyError(e));
-    const s = data?.[0];
-    const enabled = !!s?.enabled;
-    const span = (a: string, b: string) => `${clock(a.slice(0, 5))} to ${clock(b.slice(0, 5))}`;
-    setShifts(s?.office_start && s.office_end && s.shift2_start && s.shift2_end ? [span(s.office_start, s.office_end), span(s.shift2_start, s.shift2_end)] : null);
+    const enabled = !!data?.[0]?.enabled;
+    setRota(shift.data as Rota | null);
     setError(null);
     setOn(enabled);
     setTab((t) => t ?? (enabled ? "register" : "rules"));
@@ -70,7 +75,7 @@ export function AttendanceDialog({ open, onClose, conversationId, channelName }:
       <FormError message={error} />
       {on ? (
         <div role="tablist" aria-label="Attendance" className="mb-4 flex gap-1 border-b border-line">
-          {(["register", "rules"] as const).map((t) => (
+          {(["register", ...(rota ? (["shift"] as const) : []), "rules"] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -79,19 +84,20 @@ export function AttendanceDialog({ open, onClose, conversationId, channelName }:
               onClick={() => setTab(t)}
               className={clsx("-mb-px border-b-2 px-3 py-2 text-sm font-medium", tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-ink-600 hover:text-ink-900")}
             >
-              {t === "register" ? "Register" : "Rules"}
+              {TAB_LABEL[t]}
             </button>
           ))}
         </div>
       ) : null}
-      {tab === "register" && on ? <Register conversationId={conversationId} channelName={channelName} shifts={shifts} /> : null}
+      {tab === "register" && on ? <Register conversationId={conversationId} channelName={channelName} rota={rota} /> : null}
+      {tab === "shift" && on && rota ? <LateShift conversationId={conversationId} rota={rota} onSaved={check} /> : null}
       {tab === "rules" ? <Rules conversationId={conversationId} onSaved={() => void check()} /> : null}
       {tab === null && !error ? <div className="py-6 text-sm text-ink-500">Loading...</div> : null}
     </Dialog>
   );
 }
 
-function Register({ conversationId, channelName, shifts }: { conversationId: string; channelName: string; shifts: Shifts | null }) {
+function Register({ conversationId, channelName, rota }: { conversationId: string; channelName: string; rota: Rota | null }) {
   const { push } = useToast();
   const today = indiaDay(Date.now());
   const [day, setDay] = useState(today);
@@ -113,7 +119,6 @@ function Register({ conversationId, channelName, shifts }: { conversationId: str
 
   const rows = loaded?.day === day ? loaded.rows : null;
   const [removing, setRemoving] = useState<string | null>(null);
-  const [moving, setMoving] = useState<string | null>(null);
   const count = (s: AttendanceStatus) => rows?.filter((r) => r.status === s).length ?? 0;
   const here = count("present") + count("late") + (rows?.filter((r) => r.status === "half_day" && r.check_in_at).length ?? 0);
   const expected = rows?.filter((r) => r.status || !r.day_off).length ?? 0;
@@ -124,17 +129,6 @@ function Register({ conversationId, channelName, shifts }: { conversationId: str
     setRemoving(null);
     if (e) return setError(friendlyError(e));
     await load();
-  }
-
-  async function changeShift(row: RegisterRow, second: boolean) {
-    setMoving(row.user_id);
-    const { error: e } = await getSupabaseBrowserClient().rpc("set_attendance_shift", { p_conversation_id: conversationId, p_user_id: row.user_id, p_second: second });
-    if (e) setError(friendlyError(e));
-    else {
-      push({ tone: "success", title: `${row.display_name}: ${shifts![second ? 1 : 0]}` });
-      await load();
-    }
-    setMoving(null);
   }
 
   async function exportMonth() {
@@ -192,17 +186,10 @@ function Register({ conversationId, channelName, shifts }: { conversationId: str
                       .filter(Boolean)
                       .join(" · ")}
                   </div>
-                  {shifts && r.second_shift !== undefined ? (
-                    <select
-                      aria-label={`Shift of ${r.display_name}`}
-                      value={r.second_shift ? "2" : "1"}
-                      disabled={moving === r.user_id}
-                      onChange={(e) => void changeShift(r, e.target.value === "2")}
-                      className="-ml-1 mt-0.5 max-w-full rounded border border-transparent bg-transparent py-0.5 text-xs font-medium text-ink-700 hover:border-line focus:border-brand-600 disabled:opacity-50"
-                    >
-                      <option value="1">{shifts[0]}</option>
-                      <option value="2">{shifts[1]}</option>
-                    </select>
+                  {rota && r.late_shift ? (
+                    <div className="text-xs font-medium text-ink-700">
+                      Late shift · {clock(rota.start)} to {clock(rota.end)}
+                    </div>
                   ) : null}
                   {r.notices?.map((n) => {
                     const short = n.kind === "late_in" || n.kind === "early_out";
@@ -294,9 +281,91 @@ function Correction({ conversationId, row, onCancel, onSaved }: { conversationId
   );
 }
 
-type RulesForm = { enabled: boolean; from: string; present: string; late: string; out: boolean; outFrom: string; outUntil: string; days: number[]; holidays: string[]; officeFrom: string; officeUntil: string; short: number; times: number; halfAt: string; shift2: { from: string; until: string } | null };
-// The check-in times are set in the database; HR can change the others here.
-const PROPOSED: RulesForm = { enabled: true, from: "09:00", present: "11:00", late: "11:00", out: true, outFrom: "17:30", outUntil: "20:00", days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4, halfAt: "14:00", shift2: null };
+/** The late hours rota: who is on it on each weekday. Everyone else has the office hours. */
+function LateShift({ conversationId, rota, onSaved }: { conversationId: string; rota: Rota; onSaved: () => Promise<void> }) {
+  const { push } = useToast();
+  const [start, setStart] = useState(rota.start);
+  const [end, setEnd] = useState(rota.end);
+  const [days, setDays] = useState(() => new Map(rota.people.map((p) => [p.user_id, p.days])));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const on = (d: number) => rota.people.filter((p) => days.get(p.user_id)?.includes(d));
+  const shown = WEEK.map((_, i) => i + 1).filter((d) => rota.work_days.includes(d) || on(d).length);
+  const duties = rota.people.filter((p) => days.get(p.user_id)?.length);
+  const change = (id: string, d: number, add: boolean) =>
+    setDays((m) => new Map(m).set(id, add ? [...(m.get(id) ?? []), d].sort() : (m.get(id) ?? []).filter((x) => x !== d)));
+
+  async function save() {
+    setBusy(true);
+    const { error: e } = await getSupabaseBrowserClient().rpc("save_attendance_rota", {
+      p_conversation_id: conversationId,
+      p_start: start,
+      p_end: end,
+      p_people: Object.fromEntries(duties.map((p) => [p.user_id, days.get(p.user_id)!])),
+    });
+    setBusy(false);
+    if (e) return setError(friendlyError(e));
+    setError(null);
+    push({ tone: "success", title: "Late shift saved", description: "Everyone whose days changed is told." });
+    await onSaved();
+  }
+
+  return (
+    <div className="space-y-4">
+      <FormError message={error} />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Late shift from">
+          <Input type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+        </Field>
+        <Field label="Until">
+          <Input type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+        </Field>
+      </div>
+      <ul className="divide-y divide-line rounded-xl border border-line">
+        {shown.map((d) => (
+          <li key={d} aria-label={DAYS[d - 1]} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+            <span className="w-24 text-sm font-medium text-ink-800">{DAYS[d - 1]}</span>
+            {on(d).map((p) => (
+              <span key={p.user_id} className="inline-flex items-center gap-1 rounded-full bg-brand-50 py-1 pl-3 pr-1.5 text-xs font-medium text-brand-800">
+                {p.display_name}
+                <button type="button" aria-label={`Take ${p.display_name} off ${DAYS[d - 1]}`} onClick={() => change(p.user_id, d, false)} className="rounded-full p-0.5 hover:bg-brand-100">
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+            <select
+              aria-label={`Add to ${DAYS[d - 1]}`}
+              value=""
+              onChange={(e) => e.target.value && change(e.target.value, d, true)}
+              className="max-w-40 rounded-full border border-line bg-white px-2 py-1 text-xs font-medium text-ink-700 hover:border-ink-200 focus:border-brand-600"
+            >
+              <option value="">Add person</option>
+              {rota.people
+                .filter((p) => !days.get(p.user_id)?.includes(d))
+                .map((p) => (
+                  <option key={p.user_id} value={p.user_id}>
+                    {p.display_name}
+                  </option>
+                ))}
+            </select>
+          </li>
+        ))}
+      </ul>
+      {duties.length ? <p className="text-xs text-ink-500">Duties per week: {duties.map((p) => `${p.display_name} ${days.get(p.user_id)!.length}`).join(" · ")}</p> : null}
+      <div className="flex justify-end">
+        <Button variant="primary" loading={busy} onClick={() => void save()}>
+          Save late shift
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+type RulesForm = { enabled: boolean; days: number[]; holidays: string[]; officeFrom: string; officeUntil: string; short: number; times: number; halfAt: string };
+const PROPOSED: RulesForm = { enabled: true, days: [1, 2, 3, 4, 5, 6], holidays: [], officeFrom: "10:00", officeUntil: "19:00", short: 120, times: 4, halfAt: "14:00" };
+// Check-in and check-out times aren't used any more, but the database function still asks for them.
+const UNUSED = { p_checkin_from: "09:00", p_present_until: "11:00", p_late_until: "11:00", p_checkout_enabled: false, p_checkout_from: "17:30", p_checkout_until: "20:00" };
 
 function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: () => void }) {
   const { push } = useToast();
@@ -324,7 +393,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
         const hm = (t: string) => t.slice(0, 5);
         setForm(
           s
-            ? { enabled: s.enabled, from: hm(s.checkin_from), present: hm(s.present_until), late: hm(s.late_until), out: s.checkout_enabled, outFrom: hm(s.checkout_from), outUntil: hm(s.checkout_until), days: s.work_days, holidays: s.holidays, officeFrom: hm(s.office_start ?? PROPOSED.officeFrom), officeUntil: hm(s.office_end ?? PROPOSED.officeUntil), short: s.short_minutes ?? PROPOSED.short, times: s.short_per_month ?? PROPOSED.times, halfAt: hm(s.half_day_at ?? PROPOSED.halfAt), shift2: s.shift2_start && s.shift2_end ? { from: hm(s.shift2_start), until: hm(s.shift2_end) } : null }
+            ? { enabled: s.enabled, days: s.work_days, holidays: s.holidays, officeFrom: hm(s.office_start ?? PROPOSED.officeFrom), officeUntil: hm(s.office_end ?? PROPOSED.officeUntil), short: s.short_minutes ?? PROPOSED.short, times: s.short_per_month ?? PROPOSED.times, halfAt: hm(s.half_day_at ?? PROPOSED.halfAt) }
             : PROPOSED,
         );
       });
@@ -345,12 +414,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
     const { error: e } = await getSupabaseBrowserClient().rpc("save_attendance_settings", {
       p_conversation_id: conversationId,
       p_enabled: form.enabled,
-      p_checkin_from: form.from,
-      p_present_until: form.present,
-      p_late_until: form.late,
-      p_checkout_enabled: form.out,
-      p_checkout_from: form.outFrom,
-      p_checkout_until: form.outUntil,
+      ...UNUSED,
       p_work_days: form.days,
       p_holidays: holidays,
       ...(withNotices ? { p_office_start: form.officeFrom, p_office_end: form.officeUntil, p_short_minutes: form.short, p_short_per_month: form.times } : {}),
@@ -363,7 +427,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
     push({ tone: "success", title: form.enabled ? "Attendance rules saved" : "Attendance is off in this channel" });
     onSaved();
   }
-  const time = (label: string, key: "outFrom" | "outUntil" | "officeFrom" | "officeUntil" | "halfAt") => (
+  const time = (label: string, key: "officeFrom" | "officeUntil" | "halfAt") => (
     <Field label={label}>
       <Input type="time" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
     </Field>
@@ -372,19 +436,7 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
   return (
     <div className="space-y-4">
       <FormError message={error} />
-      <Switch
-        checked={form.enabled}
-        onChange={(enabled) => set({ enabled })}
-        label="Attendance is marked in this channel"
-        description={`A member's first message between ${clock(form.from)} and ${clock(form.late)} marks them Present. Times are India time.`}
-      />
-      <Switch checked={form.out} onChange={(out) => set({ out })} label="Record check-out" description="The first message in this window records when the person left. It is never required." />
-      {form.out ? (
-        <div className="grid gap-3 sm:grid-cols-3">
-          {time("Check-out from", "outFrom")}
-          {time("Check-out until", "outUntil")}
-        </div>
-      ) : null}
+      <Switch checked={form.enabled} onChange={(enabled) => set({ enabled })} label="Attendance is marked in this channel" />
       {withNotices ? (
         <div>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -407,12 +459,6 @@ function Rules({ conversationId, onSaved }: { conversationId: string; onSaved: (
             </Field>
           </div>
           <p className="mt-1.5 text-xs text-ink-500">Coming late and leaving early are counted together.</p>
-          {form.shift2 && form.officeFrom && form.halfAt ? (
-            <p className="mt-1.5 text-xs text-ink-500">
-              {clock(form.shift2.from)} to {clock(form.shift2.until)} shift: the same rules, with check-in from {clock(shiftTime(form.from, form.officeFrom, form.shift2.from))} to {clock(shiftTime(form.late, form.officeFrom, form.shift2.from))} and the half day at{" "}
-              {clock(shiftTime(form.halfAt, form.officeFrom, form.shift2.from))}. Choose who is on it in the Register, under each name.
-            </p>
-          ) : null}
         </div>
       ) : null}
       <fieldset>

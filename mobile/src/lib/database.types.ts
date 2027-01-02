@@ -685,7 +685,8 @@ export type Database = {
       };
       cancel_attendance_notice: { Args: { p_notice_id: string }; Returns: undefined };
       attendance_register: { Args: { p_conversation_id: string; p_from: string; p_to: string }; Returns: Json };
-      set_attendance_shift: { Args: { p_conversation_id: string; p_user_id: string; p_second: boolean }; Returns: undefined };
+      get_attendance_rota: { Args: { p_conversation_id: string }; Returns: Json };
+      save_attendance_rota: { Args: { p_conversation_id: string; p_start: string; p_end: string; p_people: Json }; Returns: undefined };
       correct_attendance: { Args: { p_conversation_id: string; p_user_id: string; p_day: string; p_status: string; p_note: string }; Returns: undefined };
       block_user: { Args: { p_user_id: string }; Returns: undefined };
       unblock_user: { Args: { p_user_id: string }; Returns: undefined };

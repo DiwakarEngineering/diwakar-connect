@@ -9,14 +9,17 @@ import {
   addDays,
   clock,
   dayText,
+  fitTime,
   halfTime,
   indiaDay,
+  isLateShift,
   isWorkDay,
   NOTICE_LABEL,
   noticeLabel,
   noticeProblem,
   noticeText,
   noticeTimes,
+  rulesOn,
   shortUsed,
   type AttendanceNotice,
   type ChannelAttendance,
@@ -34,12 +37,14 @@ export function NoticeSheet({ onClose, attendance: a, onSend, onChanged }: { onC
   const [today] = useState(() => indiaDay(Date.now()));
   // The next two months' working days.
   const days = useMemo(() => Array.from({ length: 60 }, (_, i) => addDays(today, i)).filter((d) => isWorkDay(rules, d)), [rules, today]);
-  const [draft, setDraft] = useState<NoticeDraft>(() => ({ kind: "late_in", day: days[0] ?? today, dayTo: days[0] ?? today, at: noticeTimes(rules, "late_in").at(-1)!, half: "first", reason: "" }));
+  const [draft, setDraft] = useState<NoticeDraft>(() => fitTime(rules, { kind: "late_in", day: days[0] ?? today, dayTo: days[0] ?? today, at: "", half: "first", reason: "" }));
+  // The late shift has its own hours.
+  const mine = rulesOn(rules, draft.day);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<NoticeDraft>) => {
     setError(null);
-    setDraft((d) => ({ ...d, ...patch }));
+    setDraft((d) => fitTime(rules, { ...d, ...patch }));
   };
   const left = Math.max(0, rules.short_per_month - shortUsed(a, draft.day));
   const coming = (a.my_notices ?? []).filter((n) => n.day >= today);
@@ -98,7 +103,7 @@ export function NoticeSheet({ onClose, attendance: a, onSend, onChanged }: { onC
                 key={k}
                 label={NOTICE_LABEL[k]}
                 on={draft.kind === k}
-                onPress={() => set({ kind: k, ...(k === "late_in" ? { at: noticeTimes(rules, k).at(-1)! } : k === "early_out" ? { at: noticeTimes(rules, k)[0]! } : {}) })}
+                onPress={() => set({ kind: k, at: "" })}
               />
             ))}
           </View>
@@ -114,15 +119,15 @@ export function NoticeSheet({ onClose, attendance: a, onSend, onChanged }: { onC
             <View style={{ gap: 8 }}>
               <Text style={st.label}>Which half is off</Text>
               <View style={st.wrap}>
-                <Chip label={`First half (come at ${clock(halfTime(rules))})`} on={draft.half === "first"} onPress={() => set({ half: "first" })} />
-                <Chip label={`Second half (leave at ${clock(halfTime(rules))})`} on={draft.half === "second"} onPress={() => set({ half: "second" })} />
+                <Chip label={`First half (come at ${clock(halfTime(mine))})`} on={draft.half === "first"} onPress={() => set({ half: "first" })} />
+                <Chip label={`Second half (leave at ${clock(halfTime(mine))})`} on={draft.half === "second"} onPress={() => set({ half: "second" })} />
               </View>
             </View>
           ) : (
             <View style={{ gap: 8 }}>
               <Text style={st.label}>{draft.kind === "late_in" ? "I will come at" : "I will leave at"}</Text>
               <View style={st.wrap}>
-                {noticeTimes(rules, draft.kind).map((t) => (
+                {noticeTimes(mine, draft.kind).map((t) => (
                   <Chip key={t} label={clock(t)} on={draft.at === t} onPress={() => set({ at: t })} />
                 ))}
               </View>
@@ -131,6 +136,11 @@ export function NoticeSheet({ onClose, attendance: a, onSend, onChanged }: { onC
               </Text>
             </View>
           )}
+          {draft.kind !== "leave" && isLateShift(rules, draft.day) ? (
+            <Text style={st.hint}>
+              You are on the late shift that day, {clock(mine.office_start)} to {clock(mine.office_end)}.
+            </Text>
+          ) : null}
           <View style={{ gap: 8 }}>
             <Text style={st.label}>Reason (optional)</Text>
             <TextInput value={draft.reason} onChangeText={(reason) => set({ reason })} maxLength={200} placeholder="e.g. Doctor visit" placeholderTextColor={colors.ink400} style={st.input} accessibilityLabel="Reason" />
