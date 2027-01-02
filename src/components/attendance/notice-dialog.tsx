@@ -9,14 +9,17 @@ import {
   addDays,
   clock,
   dayText,
+  fitTime,
   halfTime,
   indiaDay,
+  isLateShift,
   isWorkDay,
   NOTICE_LABEL,
   noticeLabel,
   noticeProblem,
   noticeText,
   noticeTimes,
+  rulesOn,
   shortUsed,
   type AttendanceNotice,
   type ChannelAttendance,
@@ -32,15 +35,17 @@ export function NoticeDialog({ open, onClose, attendance: a, onSend, onChanged }
   const [draft, setDraft] = useState<NoticeDraft>(() => {
     let day = indiaDay(Date.now());
     for (let i = 0; i < 14 && !isWorkDay(rules, day); i++) day = addDays(day, 1);
-    return { kind: "late_in", day, dayTo: day, at: noticeTimes(rules, "late_in").at(-1)!, half: "first", reason: "" };
+    return fitTime(rules, { kind: "late_in", day, dayTo: day, at: "", half: "first", reason: "" });
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [today] = useState(() => indiaDay(Date.now()));
   const set = (patch: Partial<NoticeDraft>) => {
     setError(null);
-    setDraft((d) => ({ ...d, ...patch }));
+    setDraft((d) => fitTime(rules, { ...d, ...patch }));
   };
+  // The late shift has its own hours.
+  const mine = rulesOn(rules, draft.day);
   const short = draft.kind === "late_in" || draft.kind === "early_out";
   const left = Math.max(0, rules.short_per_month - shortUsed(a, draft.day || today));
   const coming = (a.my_notices ?? []).filter((n) => n.day >= today);
@@ -90,7 +95,7 @@ export function NoticeDialog({ open, onClose, attendance: a, onSend, onChanged }
               type="button"
               role="radio"
               aria-checked={draft.kind === k}
-              onClick={() => set({ kind: k, ...(k === "late_in" ? { at: noticeTimes(rules, k).at(-1)! } : k === "early_out" ? { at: noticeTimes(rules, k)[0]! } : {}) })}
+              onClick={() => set({ kind: k, at: "" })}
               className={clsx("rounded-lg border px-2 py-2 text-sm font-medium", draft.kind === k ? "border-brand-600 bg-brand-50 text-brand-800" : "border-line bg-white text-ink-700 hover:border-ink-200")}
             >
               {NOTICE_LABEL[k]}
@@ -108,14 +113,14 @@ export function NoticeDialog({ open, onClose, attendance: a, onSend, onChanged }
           ) : draft.kind === "half_day" ? (
             <Field label="Which half is off">
               <Select value={draft.half} onChange={(e) => set({ half: e.target.value as NoticeDraft["half"] })}>
-                <option value="first">First half (come at {clock(halfTime(rules))})</option>
-                <option value="second">Second half (leave at {clock(halfTime(rules))})</option>
+                <option value="first">First half (come at {clock(halfTime(mine))})</option>
+                <option value="second">Second half (leave at {clock(halfTime(mine))})</option>
               </Select>
             </Field>
           ) : (
             <Field label={draft.kind === "late_in" ? "I will come at" : "I will leave at"}>
               <Select value={draft.at} onChange={(e) => set({ at: e.target.value })}>
-                {noticeTimes(rules, draft.kind).map((t) => (
+                {noticeTimes(mine, draft.kind).map((t) => (
                   <option key={t} value={t}>
                     {clock(t)}
                   </option>
@@ -124,6 +129,11 @@ export function NoticeDialog({ open, onClose, attendance: a, onSend, onChanged }
             </Field>
           )}
         </div>
+        {draft.kind !== "leave" && isLateShift(rules, draft.day) ? (
+          <p className="text-sm text-ink-700">
+            You are on the late shift that day, {clock(mine.office_start)} to {clock(mine.office_end)}.
+          </p>
+        ) : null}
         <Field label="Reason" optional>
           <Input value={draft.reason} maxLength={200} onChange={(e) => set({ reason: e.target.value })} placeholder="e.g. Doctor visit" />
         </Field>
